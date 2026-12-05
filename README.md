@@ -1,34 +1,81 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Myro
 
-## About Laravel
+Myro is a collaborative canvas for drawing architecture diagrams, adding sticky notes and comments, and planning together in real time.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inertia + React + TypeScript + Tailwind frontend.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+## Features
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- **Diagram canvas**: rectangles, service boxes, ellipses, decisions, gateways (hexagons), databases (cylinders), clouds, actors, text, and frames that group and move their contents.
+- **Connectors**: drag from the blue dots on a selected shape to another shape. If you drop on empty canvas, Myro creates a linked copy of the shape. Connectors can have labels, arrows at one end, both ends or neither, dashed lines and elbow routing.
+- **Sticky notes**: double-click empty canvas to add one, and pick from six colours.
+- **Comments**: threads on any element or on the whole board. A badge on each element shows its comment count.
+- **Templates**: blank, system architecture, flowchart, cloud network layout, event-driven services and planning retro.
+- **Realtime**: live edits, cursors and presence avatars. New comments appear without a refresh.
+- **Sharing**: an invite link adds anyone who is signed in to the board.
+- **Editing**: undo and redo, duplicate, copy and paste, arrow-key nudging, snap to grid, zoom and pan, fit to content and SVG export.
 
-## Learning Laravel
+### Keyboard shortcuts
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+| Key | Action |
+| --- | --- |
+| `V` / `H` | Select / pan (or hold `Space`) |
+| `S` `T` `R` `B` `O` `D` `X` `Y` `U` `P` `F` | Sticky, text, rectangle, service box, ellipse, decision, hexagon, database, cloud, actor, frame |
+| `C` | Connector tool |
+| `Enter` / double-click | Edit text or a connector label |
+| `⌘Z` / `⇧⌘Z` | Undo / redo |
+| `⌘D`, `⌘C` / `⌘V` | Duplicate, copy / paste |
+| `⌫` | Delete (also removes attached connectors) |
+| `⌘` + scroll | Zoom |
 
-## Code of Conduct
+## How it works
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+- **Boards** store their elements as a `jsonb` map keyed by element ID. The browser sends only the elements it changed to `PATCH /boards/{board}/elements`, and Postgres merges them in a single statement (`elements || upserts - deletes`). Two people editing different elements never overwrite each other. If two people edit the same element, the last write wins.
+- **Realtime** runs on Reverb, the WebSocket server built into Laravel for Rust (`reverb:start`). Each board has a presence channel, `boards.{id}`, which is authorized in `src/routes/channels.rs` for board members only.
+  - Edits and cursor positions travel between browsers as client events (whispers). This keeps dragging smooth without a round trip to the server. Saves are debounced and batched.
+  - Comments are stored over HTTP and broadcast as `CommentPosted` and `CommentDeleted` events through the queue.
+- **Templates** live in `resources/js/lib/templates.ts`. They are sent as the board's initial elements when the board is created.
 
-## Security Vulnerabilities
+| Where | What |
+| --- | --- |
+| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment`, `User` |
+| `src/http/handlers/` | `boards`, `board_elements`, `comments`, `board_invites`, `sessions`, `registrations` |
+| `src/events/mod.rs` | Comment broadcast events |
+| `resources/js/components/board/Editor.tsx` | Canvas, tools, selection, connectors, undo |
+| `resources/js/lib/useBoardSync.ts` | Realtime sync and persistence |
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+## Running locally
 
-## License
+You need Rust 1.99 or later, Node 22 or later, and PostgreSQL. Redis is optional.
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```sh
+cp .env.example .env            # then set DATABASE_URL and REVERB_APP_SECRET
+createdb myro
+npm install
+cargo run -- key:generate
+cargo run -- migrate
+```
+
+Run the app, queue worker and Vite together, and start Reverb in a second terminal:
+
+```sh
+npm run dev
+cargo run -- reverb:start
+```
+
+Open http://localhost:8000, create an account and pick a template. To try collaboration, click **Share**, then open the copied link in a private window signed in as a second user.
+
+## Tests
+
+```sh
+cargo test                 # HTTP feature tests (auth, boards, element merging, comments, invites)
+npm run types:check
+npm run check
+```
+
+## Known limits of this MVP
+
+- Concurrent edits to the same element use last write wins. There is no CRDT.
+- Undo history covers only your own changes in the current session.
+- Anyone with a board's invite link who is signed in can join it, and there are no read-only roles yet.
+- `reverb:start` is meant for development. In production, use managed Reverb, for example on Laravel Cloud.

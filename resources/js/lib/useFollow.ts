@@ -55,7 +55,12 @@ const BUSY_FOR = 3000;
  * Follow mode and presentation mode over the board's presence channel. Every tab can lead: it whispers its visible
  * board area whenever someone follows it or while it presents, and followers fit that area into their own screen...
  */
-export function useFollow(channelName: string, me: User, members: User[]) {
+export function useFollow(
+    channelName: string,
+    me: User,
+    members: User[],
+    canPresent: (userId: number) => boolean = () => true,
+) {
     const [leader, setLeader] = useState<Leader | null>(null);
     const [followers, setFollowers] = useState<Record<string, Follower>>({});
     const [presenter, setPresenter] = useState<Presenter | null>(null);
@@ -75,6 +80,8 @@ export function useFollow(channelName: string, me: User, members: User[]) {
     leaderRef.current = leader;
     followersRef.current = followers;
     membersRef.current = members;
+    const canPresentRef = useRef(canPresent);
+    canPresentRef.current = canPresent;
 
     useEffect(() => {
         const active = () => {
@@ -203,7 +210,11 @@ export function useFollow(channelName: string, me: User, members: User[]) {
                 return;
             }
 
-            const slide = message.slide && isWorldRect(message.slide.rect) ? message.slide : null;
+            // Only editors may move everyone's screens; anyone else's slide is treated as an ordinary view.
+            const slide =
+                message.slide && isWorldRect(message.slide.rect) && canPresentRef.current(user.id)
+                    ? message.slide
+                    : null;
 
             if (slide) {
                 setPresenter({ user, client: message.from, slide });

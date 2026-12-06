@@ -3,7 +3,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 
 use crate::events::{CommentDeleted, CommentPosted};
-use crate::models::{Board, Comment, User};
+use crate::models::{Board, Comment, Role, User};
 
 #[laravel::input(fills = Comment)]
 #[validate(authenticated)]
@@ -19,7 +19,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewComment>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Commenter).await?;
 
     let comment = create!(Comment {
         board: &board,
@@ -31,6 +31,7 @@ pub async fn store(
 
     broadcast::event(CommentPosted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment,
     })
     .to_others()
@@ -44,7 +45,7 @@ pub async fn destroy(
     comment: Comment,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
     laravel::abort_unless(comment.user_id == user.id || board.is_owned_by(&user), 403)?;
 
     let comment_id = comment.id;
@@ -52,6 +53,7 @@ pub async fn destroy(
 
     broadcast::event(CommentDeleted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment_id,
     })
     .to_others()

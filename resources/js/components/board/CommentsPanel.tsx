@@ -8,6 +8,7 @@ interface Props {
     boardId: number;
     me: User;
     isOwner: boolean;
+    canComment: boolean;
     comments: Comment[];
     target: BoardElement | null;
     elementLabel: (id: string) => string;
@@ -19,6 +20,7 @@ export function CommentsPanel({
     boardId,
     me,
     isOwner,
+    canComment,
     comments,
     target,
     elementLabel,
@@ -114,30 +116,38 @@ export function CommentsPanel({
                 ))}
             </ol>
 
-            <form onSubmit={submit} className="border-t border-slate-200 p-3">
-                <textarea
-                    value={form.data.body}
-                    onChange={(event) => form.setData('body', event.target.value)}
-                    onKeyDown={(event) => {
-                        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                            submit(event);
-                        }
-                    }}
-                    rows={3}
-                    placeholder={target ? 'Comment on this element…' : 'Comment on the board…'}
-                    className="w-full resize-none rounded-lg border border-slate-200 p-2 text-sm outline-none focus:border-indigo-400"
-                />
-                {form.errors.body && <p className="text-xs text-red-600">{form.errors.body}</p>}
-                <div className="mt-2 flex justify-end">
-                    <button
-                        type="submit"
-                        disabled={form.processing || !form.data.body.trim()}
-                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-                    >
-                        Comment
-                    </button>
-                </div>
-            </form>
+            {!canComment && (
+                <p className="border-t border-slate-200 p-3 text-xs text-slate-500">
+                    You have view-only access, so you can read comments but not add them.
+                </p>
+            )}
+
+            {canComment && (
+                <form onSubmit={submit} className="border-t border-slate-200 p-3">
+                    <textarea
+                        value={form.data.body}
+                        onChange={(event) => form.setData('body', event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                                submit(event);
+                            }
+                        }}
+                        rows={3}
+                        placeholder={target ? 'Comment on this element…' : 'Comment on the board…'}
+                        className="w-full resize-none rounded-lg border border-slate-200 p-2 text-sm outline-none focus:border-indigo-400"
+                    />
+                    {form.errors.body && <p className="text-xs text-red-600">{form.errors.body}</p>}
+                    <div className="mt-2 flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={form.processing || !form.data.body.trim()}
+                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                        >
+                            Comment
+                        </button>
+                    </div>
+                </form>
+            )}
         </aside>
     );
 }

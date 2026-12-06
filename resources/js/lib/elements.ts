@@ -55,6 +55,15 @@ export function nextZ(): number {
     return Date.now() + zCounter;
 }
 
+/** A fresh z for copies, ordered like the originals and kept in the back layer if they were in it. */
+export function copiedZ<T extends BoardElement>(elements: T[]): Map<string, number> {
+    return new Map(
+        [...elements]
+            .sort((a, b) => Math.abs(a.z) - Math.abs(b.z))
+            .map((element) => [element.id, element.z < 0 ? -nextZ() : nextZ()]),
+    );
+}
+
 export function shape(kind: ShapeKind, x: number, y: number, overrides: Partial<ShapeElement> = {}): ShapeElement {
     const [w, h] = DEFAULT_SIZES[kind];
 
@@ -119,7 +128,12 @@ export function isBoardElement(value: unknown): value is BoardElement {
         : element.type === 'shape' && numbers('x', 'y', 'w', 'h');
 }
 
+/**
+ * Paint order: frames, then connectors, then shapes, each sorted by z. Anything sent to back
+ * (negative z) goes beneath all of them, so it can sit behind a frame or a connector.
+ */
 export function layered(elements: Elements): {
+    back: ShapeElement[];
     frames: ShapeElement[];
     connectors: ConnectorElement[];
     shapes: ShapeElement[];
@@ -127,11 +141,13 @@ export function layered(elements: Elements): {
     const all = Object.values(elements)
         .filter(isBoardElement)
         .sort((a, b) => a.z - b.z);
+    const front = all.filter((e) => e.type === 'connector' || e.z >= 0);
 
     return {
-        frames: all.filter((e): e is ShapeElement => e.type === 'shape' && e.kind === 'frame'),
-        connectors: all.filter((e): e is ConnectorElement => e.type === 'connector'),
-        shapes: all.filter((e): e is ShapeElement => e.type === 'shape' && e.kind !== 'frame'),
+        back: all.filter((e): e is ShapeElement => e.type === 'shape' && e.z < 0),
+        frames: front.filter((e): e is ShapeElement => e.type === 'shape' && e.kind === 'frame'),
+        connectors: front.filter((e): e is ConnectorElement => e.type === 'connector'),
+        shapes: front.filter((e): e is ShapeElement => e.type === 'shape' && e.kind !== 'frame'),
     };
 }
 

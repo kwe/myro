@@ -7,6 +7,7 @@ import {
     bounds,
     connector as newConnector,
     connectorsTouching,
+    copiedZ,
     isConnector,
     isShape,
     layered,
@@ -213,18 +214,19 @@ export function Editor({
         (source: BoardElement[], offset = 20) => {
             const idMap = new Map<string, string>();
             const copies: BoardElement[] = [];
+            const zs = copiedZ(source);
 
             source.filter(isShape).forEach((s) => {
                 const id = newId();
                 idMap.set(s.id, id);
-                copies.push({ ...s, id, x: s.x + offset, y: s.y + offset, z: nextZ() });
+                copies.push({ ...s, id, x: s.x + offset, y: s.y + offset, z: zs.get(s.id)! });
             });
             source.filter(isConnector).forEach((c) => {
                 const from = idMap.get(c.from);
                 const to = idMap.get(c.to);
 
                 if (from && to) {
-                    copies.push({ ...c, id: newId(), from, to, z: nextZ() });
+                    copies.push({ ...c, id: newId(), from, to, z: zs.get(c.id)! });
                 }
             });
 
@@ -1081,6 +1083,29 @@ export function Editor({
     const cursorClass =
         tool === 'hand' || presenting ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
 
+    const frameView = (frame: ShapeElement) => (
+        <g key={frame.id}>
+            <ShapeView
+                shape={frame}
+                selected={selected.has(frame.id)}
+                editing={editingId === frame.id}
+                commentCount={commentCounts[frame.id] ?? 0}
+            />
+            <g data-id={frame.id} transform={`translate(${frame.x} ${frame.y})`} className="cursor-move">
+                <rect
+                    width={frame.w}
+                    height={frame.h}
+                    rx={10}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={14}
+                    pointerEvents="stroke"
+                />
+                <rect x={0} y={-28} width={Math.max(frame.w * 0.6, 80)} height={26} fill="transparent" />
+            </g>
+        </g>
+    );
+
     return (
         <div className="relative h-full w-full overflow-hidden bg-slate-50">
             <svg
@@ -1144,38 +1169,21 @@ export function Editor({
                 <rect width="100%" height="100%" fill="url(#grid)" data-export="skip" />
 
                 <g data-layer="content" transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`}>
-                    {layers.frames.map((frame) => (
-                        <g key={frame.id}>
+                    {layers.back.map((s) =>
+                        s.kind === 'frame' ? (
+                            frameView(s)
+                        ) : (
                             <ShapeView
-                                shape={frame}
-                                selected={selected.has(frame.id)}
-                                editing={editingId === frame.id}
-                                commentCount={commentCounts[frame.id] ?? 0}
+                                key={s.id}
+                                shape={s}
+                                selected={selected.has(s.id)}
+                                editing={editingId === s.id}
+                                commentCount={commentCounts[s.id] ?? 0}
                             />
-                            <g
-                                data-id={frame.id}
-                                transform={`translate(${frame.x} ${frame.y})`}
-                                className="cursor-move"
-                            >
-                                <rect
-                                    width={frame.w}
-                                    height={frame.h}
-                                    rx={10}
-                                    fill="none"
-                                    stroke="transparent"
-                                    strokeWidth={14}
-                                    pointerEvents="stroke"
-                                />
-                                <rect
-                                    x={0}
-                                    y={-28}
-                                    width={Math.max(frame.w * 0.6, 80)}
-                                    height={26}
-                                    fill="transparent"
-                                />
-                            </g>
-                        </g>
-                    ))}
+                        ),
+                    )}
+
+                    {layers.frames.map(frameView)}
 
                     {layers.connectors.map((c) => (
                         <ConnectorView

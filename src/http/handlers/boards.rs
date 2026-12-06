@@ -4,9 +4,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str;
+use serde::Serialize;
 use serde_json::Value;
 
-use crate::models::{Board, Comment, User};
+use crate::models::{Board, Comment, Folder, Membership, User};
 use crate::support::elements;
 
 #[laravel::input]
@@ -26,17 +27,59 @@ pub struct RenameBoard {
     pub name: String,
 }
 
+#[laravel::query]
+#[derive(Serialize)]
+pub struct BoardFilters {
+    #[default]
+    #[validate(max_length(100))]
+    pub q: String,
+    pub folder: Option<u64>,
+    #[validate(max_length(30))]
+    pub tag: Option<String>,
+    #[default]
+    pub favorites: bool,
+}
+
 #[laravel::auth::page(home)]
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<BoardFilters>,
+) -> laravel::Result<Page> {
     let boards = user
         .boards()
-        .query()
-        .with(Board::user)
-        .latest(Board::updated_at)
+        .joined()
+        .query(|boards| {
+            boards
+                .with(Board::user)
+                .when_some(filters.folder, |boards, folder| {
+                    boards.filter(Membership::folder_id.eq(folder))
+                })
+                .when(filters.favorites, |boards| {
+                    boards.filter(Membership::favorited_at.is_not_null())
+                })
+                .when_some(filters.tag.as_deref(), |boards, tag| {
+                    boards.filter(Board::tags.json_contains(tag))
+                })
+                .when(!filters.q.is_empty(), |boards| {
+                    boards.filter(Board::matching(&filters.q))
+                })
+                .latest(Board::updated_at)
+        })
         .get()
         .await?;
 
-    Ok(inertia::render("Boards/Index", props! { boards }))
+    let folders = user
+        .folders()
+        .with_count(Folder::boards)
+        .order_by(Folder::name.asc())
+        .get()
+        .await?;
+    let tags = user.board_tags().await?;
+
+    Ok(inertia::render(
+        "Boards/Index",
+        props! { boards, folders, tags, filters },
+    ))
 }
 
 pub async fn store(

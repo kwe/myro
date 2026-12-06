@@ -1,16 +1,22 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import { useState } from 'react';
+import { Head, router, useForm } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
+import { BoardCard } from '../../components/dashboard/BoardCard';
+import { visitBoards } from '../../components/dashboard/filters';
+import { Sidebar } from '../../components/dashboard/Sidebar';
 import { TEMPLATES, type Template } from '../../lib/templates';
 import { AppLayout } from '../../layouts/AppLayout';
-import type { Board } from '../../types';
+import type { BoardFilters, DashboardBoard, Folder } from '../../types';
 
 interface Props {
-    boards: Board[];
+    boards: DashboardBoard[];
+    folders: Folder[];
+    tags: string[];
+    filters: BoardFilters;
 }
 
-export default function Index({ boards }: Props) {
+export default function Index({ boards, folders, tags, filters }: Props) {
     const [template, setTemplate] = useState<Template>(TEMPLATES[0]);
     const form = useForm({ name: '' });
 
@@ -18,12 +24,6 @@ export default function Index({ boards }: Props) {
         event.preventDefault();
         form.transform((data) => ({ name: data.name.trim() || template.name, elements: template.build() }));
         form.post('/boards');
-    };
-
-    const destroy = (board: Board) => {
-        if (window.confirm(`Delete “${board.name}”? This can't be undone.`)) {
-            router.delete(`/boards/${board.id}`);
-        }
     };
 
     return (
@@ -67,39 +67,95 @@ export default function Index({ boards }: Props) {
                 {form.errors.name && <p className="mt-1 text-sm text-red-600">{form.errors.name}</p>}
             </section>
 
-            <section>
-                <h2 className="mb-4 text-lg font-semibold">Your boards</h2>
-                {boards.length === 0 ? (
-                    <p className="text-sm text-slate-500">
-                        No boards yet. Create one above, or open an invite link a teammate shared.
-                    </p>
-                ) : (
-                    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {boards.map((board) => (
-                            <li
-                                key={board.id}
-                                className="group relative rounded-xl border border-slate-200 bg-white p-4 hover:border-indigo-300 hover:shadow-sm"
-                            >
-                                <Link href={`/boards/${board.id}`} className="block">
-                                    <div className="font-medium">{board.name}</div>
-                                    <div className="mt-1 text-xs text-slate-500">
-                                        {Object.keys(board.elements ?? {}).length} elements · owned by{' '}
-                                        {board.user?.name} · updated {new Date(board.updated_at).toLocaleDateString()}
-                                    </div>
-                                </Link>
-                                <button
-                                    type="button"
-                                    onClick={() => destroy(board)}
-                                    className="absolute top-3 right-3 text-xs text-slate-400 opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 group-hover:opacity-100 hover:text-red-600 focus:opacity-100"
-                                >
-                                    Delete
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
-                )}
+            <section className="grid gap-8 md:grid-cols-[13rem_1fr]">
+                <Sidebar filters={filters} folders={folders} tags={tags} />
+                <div>
+                    <DashboardHeader filters={filters} folders={folders} />
+                    {boards.length === 0 ? (
+                        <EmptyState filters={filters} />
+                    ) : (
+                        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                            {boards.map((board) => (
+                                <BoardCard key={board.id} board={board} folders={folders} search={filters.q} />
+                            ))}
+                        </ul>
+                    )}
+                </div>
             </section>
         </AppLayout>
+    );
+}
+
+function DashboardHeader({ filters, folders }: { filters: BoardFilters; folders: Folder[] }) {
+    const [search, setSearch] = useState(filters.q);
+    const folder = folders.find((f) => f.id === filters.folder);
+
+    useEffect(() => {
+        if (search === filters.q) return;
+        const timer = window.setTimeout(() => visitBoards({ ...filters, q: search }), 250);
+
+        return () => window.clearTimeout(timer);
+    }, [search, filters]);
+
+    const title = filters.favorites
+        ? 'Favorites'
+        : folder
+          ? folder.name
+          : filters.tag
+            ? `#${filters.tag}`
+            : 'Your boards';
+
+    const rename = () => {
+        const name = folder && window.prompt('Rename folder', folder.name)?.trim();
+        if (folder && name && name !== folder.name) {
+            router.patch(`/folders/${folder.id}`, { name }, { preserveScroll: true });
+        }
+    };
+
+    const remove = () => {
+        if (folder && window.confirm(`Delete the “${folder.name}” folder? Its boards stay on your dashboard.`)) {
+            router.delete(`/folders/${folder.id}`);
+        }
+    };
+
+    return (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+            <h2 className="mr-auto flex items-center gap-3 text-lg font-semibold">
+                {title}
+                {folder && (
+                    <span className="flex gap-2 text-xs font-normal">
+                        <button type="button" onClick={rename} className="text-slate-400 hover:text-slate-700">
+                            Rename
+                        </button>
+                        <button type="button" onClick={remove} className="text-slate-400 hover:text-red-600">
+                            Delete
+                        </button>
+                    </span>
+                )}
+            </h2>
+            <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search boards, shapes and labels…"
+                aria-label="Search boards"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-indigo-500 sm:w-72"
+            />
+        </div>
+    );
+}
+
+function EmptyState({ filters }: { filters: BoardFilters }) {
+    const filtered = filters.q || filters.favorites || filters.folder || filters.tag;
+
+    return (
+        <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+            {filters.q
+                ? `No boards match “${filters.q}”.`
+                : filtered
+                  ? 'No boards here yet.'
+                  : 'No boards yet. Create one above, or open an invite link a teammate shared.'}
+        </p>
     );
 }
 

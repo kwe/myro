@@ -1,7 +1,11 @@
 pub mod board_elements;
+pub mod board_favorites;
+pub mod board_folders;
 pub mod board_invites;
+pub mod board_tags;
 pub mod boards;
 pub mod comments;
+pub mod folders;
 pub mod registrations;
 pub mod sessions;
 pub mod welcome;

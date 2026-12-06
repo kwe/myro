@@ -1,5 +1,5 @@
-use laravel::db;
-use laravel::model::{BelongsTo, BelongsToMany, HasMany, model};
+use laravel::db::{self, Json, Raw};
+use laravel::model::{BelongsTo, BelongsToMany, HasMany, join_row, model};
 use laravel::time::Timestamp;
 use serde_json::Value;
 
@@ -12,6 +12,8 @@ pub struct Board {
     pub name: String,
     #[default]
     pub elements: Value,
+    #[default]
+    pub tags: Json<Vec<String>>,
     #[serde(skip)]
     pub share_token: String,
     pub created_at: Timestamp,
@@ -19,13 +21,32 @@ pub struct Board {
 
     #[belongs_to]
     pub user: BelongsTo<User>,
-    #[belongs_to_many(table = "board_user", related_join_key = "user_id")]
-    pub members: BelongsToMany<User>,
+    #[belongs_to_many(related_join_key = "user_id")]
+    pub members: BelongsToMany<User, Membership>,
     #[has_many]
     pub comments: HasMany<Comment>,
 }
 
+/// How one member has organized a board on their own dashboard...
+#[join_row(table = "board_user")]
+pub struct Membership {
+    pub folder_id: Option<u64>,
+    pub favorited_at: Option<Timestamp>,
+}
+
 impl Board {
+    /// Boards whose name, tags, or any shape text or connector label contains the term...
+    pub fn matching(term: &str) -> Raw {
+        let pattern = format!("%{}%", escape_like(term));
+
+        db::raw!(
+            "(boards.name ILIKE {pattern}
+              OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(boards.tags) AS tag WHERE tag ILIKE {pattern})
+              OR EXISTS (SELECT 1 FROM jsonb_each(boards.elements) AS element(id, body)
+                         WHERE element.body->>'text' ILIKE {pattern} OR element.body->>'label' ILIKE {pattern}))"
+        )
+    }
+
     pub async fn has_member(&self, user: &User) -> laravel::Result<bool> {
         self.members().query().filter(User::id.eq(user.id)).exists().await
     }
@@ -54,4 +75,8 @@ impl Board {
 
         Ok(())
     }
+}
+
+fn escape_like(term: &str) -> String {
+    term.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }

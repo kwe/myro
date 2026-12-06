@@ -139,6 +139,29 @@ export const icons = {
             <path d="M20 9H10a6 6 0 000 12h3" />
         </Icon>
     ),
+    present: (
+        <Icon>
+            <rect x="3" y="4" width="18" height="13" rx="2" />
+            <path d="M10 8.5v5l4-2.5z" />
+            <path d="M12 17v3M8 21h8" />
+        </Icon>
+    ),
+    previous: (
+        <Icon>
+            <path d="M15 5l-7 7 7 7" />
+        </Icon>
+    ),
+    next: (
+        <Icon>
+            <path d="M9 5l7 7-7 7" />
+        </Icon>
+    ),
+    eye: (
+        <Icon>
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+            <circle cx="12" cy="12" r="3" />
+        </Icon>
+    ),
     history: (
         <Icon>
             <path d="M3 12a9 9 0 103-6.7L3 8" />

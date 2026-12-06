@@ -41,6 +41,8 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 - **Comments**: threads on any element or on the whole board. A badge on each element shows its comment count.
 - **Templates**: blank, system architecture, flowchart, cloud network layout, event-driven services and planning retro.
 - **Realtime**: live edits, cursors and presence avatars. New comments appear without a refresh.
+- **Follow mode**: click a teammate's avatar to follow their view as they pan and zoom. Pan or zoom yourself to stop.
+- **Presentation mode**: **Present** steps through the board's frames full screen, in reading order. Everyone else on the board follows along automatically, and can leave and rejoin.
 - **Sharing**: an invite link adds anyone who is signed in to the board.
 - **Version history**: save named snapshots of a board and restore any of them for everyone. A restore is one undo step.
 - **Editing**: per-person undo and redo that never reverts a collaborator's edits, duplicate, copy and paste, arrow-key nudging, snap to grid, zoom and pan, and fit to content.
@@ -59,12 +61,14 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 | `⌘D`, `⌘C` / `⌘V` | Duplicate, copy / paste |
 | `⌫` | Delete (also removes attached connectors) |
 | `⌘` + scroll | Zoom |
+| `→` / `←`, `Space`, `Home` / `End`, `Esc` | Next / previous slide, first / last, exit (while presenting) |
 
 ## How it works
 
 - **Boards** store their elements as a `jsonb` map keyed by element ID. The browser sends only the elements it changed to `PATCH /boards/{board}/elements`, and Postgres merges them in a single statement (`elements || upserts - deletes`). Two people editing different elements never overwrite each other. If two people edit the same element, the last write wins.
 - **Realtime** runs on Reverb, the WebSocket server built into Laravel for Rust (`reverb:start`). Each board has a presence channel, `boards.{id}`, which is authorized in `src/routes/channels.rs` for board members only.
   - Edits and cursor positions travel between browsers as client events (whispers). This keeps dragging smooth without a round trip to the server. Saves are debounced and batched.
+  - Follow and presentation modes are whispers too. Each tab sends the board area it shows (`view`) only while someone follows it or while it presents, and followers fit that area to their own screen.
   - Comments are stored over HTTP and broadcast as `CommentPosted` and `CommentDeleted` events through the queue.
 - **Undo** is per person (`resources/js/lib/useUndoHistory.ts`). Each step remembers the before and after state of the elements you touched. Undo and redo only move an element that still matches what you left, so anything a collaborator has changed since is skipped, and a step with nothing left to revert is passed over.
 - **Snapshots** are rows in `snapshots` holding a validated copy of the elements the member sees when they save, including collaborators' edits that are still on their way to the server. The panel loads them 30 at a time. Restoring fetches the snapshot and applies the difference as an ordinary change, so it syncs live, saves like any edit and can be undone.

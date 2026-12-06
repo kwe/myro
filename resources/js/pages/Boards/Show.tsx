@@ -1,9 +1,10 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useConnectionStatus } from '@laravel/echo-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { CommentsPanel } from '../../components/board/CommentsPanel';
 import { Editor } from '../../components/board/Editor';
+import { FollowBanner, PresenterControls } from '../../components/board/Following';
 import { HistoryPanel } from '../../components/board/HistoryPanel';
 import { ROLE_LABELS, ShareDialog } from '../../components/board/ShareDialog';
 import { icons } from '../../components/board/icons';
@@ -11,6 +12,8 @@ import { Logo } from '../../components/Logo';
 import { NotificationBell } from '../../components/NotificationBell';
 import { initials, memberColor } from '../../lib/colors';
 import { useBoardSync, type SaveStatus } from '../../lib/useBoardSync';
+import { useFollow, type SlideInfo } from '../../lib/useFollow';
+import { slides } from '../../lib/viewing';
 import { useUndoHistory } from '../../lib/useUndoHistory';
 import type { Board, Comment, Member, Role, SharedProps, Sharing, User } from '../../types';
 
@@ -40,6 +43,102 @@ export default function Show({ board, comments, role, is_owner, members, sharing
     const [name, setName] = useState(board.name);
     const [shareOpen, setShareOpen] = useState(false);
     const connection = useConnectionStatus();
+    const follow = useFollow(channel, me, sync.members, (id) =>
+        members.some((member) => member.id === id && member.role === 'editor'),
+    );
+    const [slideIndex, setSlideIndex] = useState<number | null>(null);
+    const fullscreen = useRef(false);
+
+    const deck = useMemo(() => slides(sync.elements), [sync.elements]);
+    const presenting = slideIndex !== null && deck.length > 0;
+    const current = presenting ? deck[Math.min(slideIndex, deck.length - 1)] : null;
+    const slide = current
+        ? { index: deck.indexOf(current), total: deck.length, title: current.title, rect: current.rect }
+        : null;
+
+    const { present } = follow;
+    const slideKey = slide ? JSON.stringify(slide) : null;
+
+    useEffect(() => {
+        present(slideKey === null ? null : (JSON.parse(slideKey) as SlideInfo));
+    }, [present, slideKey]);
+
+    const startPresenting = () => {
+        setSelection([]);
+        setSlideIndex(0);
+        document.documentElement
+            .requestFullscreen?.()
+            .then(() => {
+                fullscreen.current = true;
+            })
+            .catch(() => {});
+    };
+
+    const stopPresenting = useCallback(() => {
+        setSlideIndex(null);
+
+        if (fullscreen.current && document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+        }
+
+        fullscreen.current = false;
+    }, []);
+
+    const step = useCallback(
+        (by: number) => setSlideIndex((index) => Math.max(0, Math.min(deck.length - 1, (index ?? 0) + by))),
+        [deck.length],
+    );
+
+    useEffect(() => {
+        if (!presenting) {
+            return;
+        }
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog]')) {
+                return;
+            }
+
+            const keys: Record<string, () => void> = {
+                ArrowRight: () => step(1),
+                ArrowDown: () => step(1),
+                PageDown: () => step(1),
+                ' ': () => step(1),
+                ArrowLeft: () => step(-1),
+                ArrowUp: () => step(-1),
+                PageUp: () => step(-1),
+                Home: () => setSlideIndex(0),
+                End: () => setSlideIndex(deck.length - 1),
+                Escape: stopPresenting,
+            };
+
+            if (keys[event.key]) {
+                event.preventDefault();
+                keys[event.key]();
+            }
+        };
+
+        // Leaving full screen with the browser's own Esc doesn't reach the page as a keypress.
+        const onFullscreenChange = () => {
+            if (!document.fullscreenElement && fullscreen.current) {
+                stopPresenting();
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        document.addEventListener('fullscreenchange', onFullscreenChange);
+
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            document.removeEventListener('fullscreenchange', onFullscreenChange);
+        };
+    }, [presenting, step, stopPresenting, deck.length]);
+
+    const view = current
+        ? { rect: current.rect, padding: 48, duration: 450 }
+        : follow.leader?.rect
+          ? { rect: follow.leader.rect, padding: 0, duration: follow.leader.slide ? 450 : 120 }
+          : null;
 
     const openThreads = useMemo(() => comments.filter((c) => !c.parent_id && !c.resolved_at), [comments]);
 
@@ -91,13 +190,17 @@ export default function Show({ board, comments, role, is_owner, members, sharing
     };
 
     const others = sync.members.filter((m) => m.id !== me.id);
+    const watchers = new Set(follow.followers.map((f) => f.user)).size;
 
     return (
         <>
             <Head title={board.name} />
 
             <div className="flex h-screen flex-col bg-white text-slate-800">
-                <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 px-4">
+                <header
+                    className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 px-4"
+                    style={presenting ? { display: 'none' } : undefined}
+                >
                     <Link href="/boards" className="text-slate-800">
                         <Logo />
                     </Link>
@@ -120,17 +223,46 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                     )}
 
                     <div className="ml-auto flex items-center gap-3">
+                        {watchers > 0 && (
+                            <span
+                                className="flex items-center gap-1 text-xs text-slate-500"
+                                title={`${watchers} following your view`}
+                            >
+                                {icons.eye}
+                                {watchers}
+                            </span>
+                        )}
                         <div className="flex -space-x-2">
-                            {[me, ...others].map((member) => (
-                                <span
-                                    key={member.id}
-                                    title={member.id === me.id ? `${member.name} (you)` : member.name}
-                                    className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white"
-                                    style={{ background: memberColor(member.id) }}
-                                >
-                                    {initials(member.name)}
-                                </span>
-                            ))}
+                            <span
+                                title={`${me.name} (you)`}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white"
+                                style={{ background: memberColor(me.id) }}
+                            >
+                                {initials(me.name)}
+                            </span>
+                            {others.map((member) => {
+                                const followed = follow.leader?.user.id === member.id;
+
+                                return (
+                                    <button
+                                        key={member.id}
+                                        type="button"
+                                        title={followed ? `Stop following ${member.name}` : `Follow ${member.name}`}
+                                        aria-label={
+                                            followed ? `Stop following ${member.name}` : `Follow ${member.name}`
+                                        }
+                                        aria-pressed={followed}
+                                        onClick={() => (followed ? follow.unfollow() : follow.follow(member))}
+                                        className={`relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 border-white text-xs font-semibold text-white hover:z-10 hover:scale-110 ${followed ? 'z-10 ring-2 ring-offset-1' : ''}`}
+                                        style={{
+                                            background: memberColor(member.id),
+                                            ['--tw-ring-color' as string]: memberColor(member.id),
+                                        }}
+                                    >
+                                        {initials(member.name)}
+                                    </button>
+                                );
+                            })}
                         </div>
                         <button
                             type="button"
@@ -140,6 +272,20 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             className={`rounded-lg p-1.5 ${historyOpen ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
                         >
                             {icons.history}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={startPresenting}
+                            disabled={deck.length === 0 || !canEdit}
+                            title={
+                                canEdit
+                                    ? 'Present frames one by one; everyone on the board follows along'
+                                    : 'Only editors can present'
+                            }
+                            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40"
+                        >
+                            {icons.present}
+                            Present
                         </button>
                         <button
                             type="button"
@@ -162,7 +308,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                 </header>
 
                 <div className="flex min-h-0 flex-1">
-                    <div className="min-w-0 flex-1">
+                    <div className="relative min-w-0 flex-1">
                         <Editor
                             key={role}
                             boardId={board.id}
@@ -178,10 +324,34 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             onSelectionChange={setSelection}
                             onComment={() => setCommentsOpen(true)}
                             readOnly={!canEdit}
+                            view={view}
+                            onViewChange={follow.publishView}
+                            onNavigate={follow.leader ? follow.unfollow : undefined}
+                            presenting={presenting}
+                            spotlight={slide?.rect ?? follow.leader?.slide?.rect ?? null}
                         />
+
+                        {slide ? (
+                            <PresenterControls
+                                slide={slide}
+                                watching={watchers}
+                                onPrevious={() => step(-1)}
+                                onNext={() => step(1)}
+                                onExit={stopPresenting}
+                            />
+                        ) : (
+                            <FollowBanner
+                                leader={follow.leader}
+                                presenter={follow.presenter}
+                                onStop={follow.unfollow}
+                                onJoin={() =>
+                                    follow.presenter && follow.follow(follow.presenter.user, follow.presenter.client)
+                                }
+                            />
+                        )}
                     </div>
 
-                    {commentsOpen && (
+                    {commentsOpen && !presenting && (
                         <CommentsPanel
                             key={target?.id ?? 'board'}
                             boardId={board.id}
@@ -201,7 +371,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                         />
                     )}
 
-                    {historyOpen && (
+                    {historyOpen && !presenting && (
                         <HistoryPanel
                             boardId={board.id}
                             me={me}

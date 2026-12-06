@@ -92,6 +92,7 @@ export default function Public({ board }: Props) {
 
                 <div className="min-h-0 flex-1">
                     <Editor
+                        boardName={board.name}
                         elements={board.elements}
                         elementsRef={elementsRef}
                         change={noChange}

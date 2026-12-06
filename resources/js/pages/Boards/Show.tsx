@@ -165,6 +165,8 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                     <div className="min-w-0 flex-1">
                         <Editor
                             key={role}
+                            boardId={board.id}
+                            boardName={name}
                             elements={sync.elements}
                             elementsRef={sync.elementsRef}
                             change={sync.change}

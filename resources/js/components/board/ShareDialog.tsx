@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { initials, memberColor } from '../../lib/colors';
 import type { Member, Role, Sharing, User } from '../../types';
@@ -32,12 +32,28 @@ export function ShareDialog({ boardId, me, members, sharing, onClose }: Props) {
 
     const leave = () => router.delete(`/boards/${boardId}/members/${me.id}`);
 
+    const dialog = useRef<HTMLDivElement>(null);
+
     useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            } else if (event.key === 'Tab' && dialog.current) {
+                trapTab(event, dialog.current);
+            }
+        };
         window.addEventListener('keydown', onKeyDown);
 
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [onClose]);
+
+    // Move focus into the dialog so keyboard users (and the editor's shortcuts) stay out of the board behind it...
+    useEffect(() => {
+        const opener = document.activeElement as HTMLElement | null;
+        dialog.current?.focus();
+
+        return () => opener?.focus();
+    }, []);
 
     return (
         <div
@@ -45,9 +61,12 @@ export function ShareDialog({ boardId, me, members, sharing, onClose }: Props) {
             onPointerDown={onClose}
         >
             <div
+                ref={dialog}
                 role="dialog"
+                aria-modal="true"
                 aria-label="Share board"
-                className="w-[28rem] rounded-2xl bg-white p-5 shadow-2xl"
+                tabIndex={-1}
+                className="w-[28rem] rounded-2xl bg-white p-5 shadow-2xl outline-none"
                 onPointerDown={(event) => event.stopPropagation()}
             >
                 <div className="mb-4 flex items-center justify-between">
@@ -248,4 +267,24 @@ function RoleSelect({ label, value, onChange }: { label: string; value: Role; on
             ))}
         </select>
     );
+}
+
+/** Keep Tab cycling through the dialog's own controls... */
+function trapTab(event: KeyboardEvent, dialog: HTMLElement) {
+    const focusable = [...dialog.querySelectorAll<HTMLElement>('button, input, select, a[href]')];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+
+    if (!first || !last) {
+        return;
+    }
+
+    if (event.shiftKey && (active === first || active === dialog)) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+        event.preventDefault();
+        first.focus();
+    }
 }

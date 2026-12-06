@@ -286,19 +286,16 @@ export function useBoardSync(
 
         channel
             .here((list: PresenceMember[]) => {
-                list.forEach((member) => {
-                    if (member.role) {
-                        roles.current[String(member.id)] ??= member.role;
-                    }
-                });
                 setMembers(list);
 
-                if (subscriptions++ === 0) {
+                const unknown = list.some((member) => !(String(member.id) in roles.current));
+
+                if (subscriptions++ === 0 && !unknown) {
                     void reconcile();
                     return;
                 }
 
-                // Back from a dropped connection: roles may have changed meanwhile, so ignore edits until the server says who may make them...
+                // Reconnected, or someone joined before this page loaded: roles may have changed, so ignore edits until the server says who may make them...
                 rolesStale.current = true;
                 router.reload({
                     only: ['members', 'role', 'channel'],

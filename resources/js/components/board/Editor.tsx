@@ -297,7 +297,7 @@ export function Editor({
         const onKeyDown = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement;
 
-            if (editingId || target.closest('input, textarea, select, [contenteditable]')) {
+            if (editingId || target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
                 return;
             }
 

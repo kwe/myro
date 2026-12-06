@@ -86,6 +86,14 @@ export const icons = {
             <path d="M7 3v18M17 3v18M3 7h18M3 17h18" />
         </Icon>
     ),
+    library: (
+        <Icon>
+            <rect x="4" y="4" width="7" height="7" rx="1.5" />
+            <rect x="13" y="4" width="7" height="7" rx="1.5" />
+            <rect x="4" y="13" width="7" height="7" rx="1.5" />
+            <path d="M16.5 13.5v6M13.5 16.5h6" />
+        </Icon>
+    ),
     connector: (
         <Icon>
             <path d="M5 19L19 5M19 5h-6M19 5v6" />

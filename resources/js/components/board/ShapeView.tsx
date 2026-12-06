@@ -1,3 +1,6 @@
+import { contrastText } from '../../lib/colors';
+import { outsideLabel } from '../../lib/elements';
+import { glyphPath } from '../../lib/shapeLibraries';
 import type { ShapeElement } from '../../types';
 
 interface Props {
@@ -82,6 +85,23 @@ export function ShapeOutline({ shape }: { shape: ShapeElement }) {
             );
         case 'text':
             return <rect width={w} height={h} fill="transparent" />;
+        case 'icon': {
+            const size = Math.min(w, h) * 0.62;
+            return (
+                <g>
+                    <rect width={w} height={h} rx={Math.min(w, h) * 0.18} {...common} />
+                    <path
+                        d={glyphPath(shape.icon)}
+                        transform={`translate(${(w - size) / 2} ${(h - size) / 2}) scale(${size / 24})`}
+                        fill="none"
+                        stroke={contrastText(fill, 3)}
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </g>
+            );
+        }
     }
 }
 
@@ -101,7 +121,7 @@ export function ShapeView({ shape, selected, editing, commentCount }: Props) {
                 <foreignObject x={textBox.x} y={textBox.y} width={textBox.w} height={textBox.h} pointerEvents="none">
                     <div
                         className={`flex h-full w-full overflow-hidden leading-snug break-words whitespace-pre-wrap ${alignment(shape)}`}
-                        style={{ fontSize: shape.fontSize, color: shape.fill === '#1f2937' ? '#fff' : '#111827' }}
+                        style={{ fontSize: shape.fontSize, color: textColor(shape) }}
                     >
                         {shape.text}
                     </div>
@@ -140,7 +160,8 @@ export function textArea(shape: ShapeElement): { x: number; y: number; w: number
         case 'frame':
             return { x: 10, y: -26, w: Math.max(shape.w - 20, 40), h: 24 };
         case 'person':
-            return { x: -30, y: shape.h * 0.8, w: shape.w + 60, h: 40 };
+        case 'icon':
+            return outsideLabel(shape)!;
         case 'diamond':
             return { x: shape.w * 0.2, y: shape.h * 0.2, w: shape.w * 0.6, h: shape.h * 0.6 };
         case 'sticky':
@@ -166,9 +187,16 @@ function alignment(shape: ShapeElement): string {
         return 'items-end justify-start text-left font-semibold text-slate-600';
     }
 
-    if (shape.kind === 'person') {
+    if (shape.kind === 'person' || shape.kind === 'icon') {
         return 'items-start justify-center text-center';
     }
 
     return 'items-center justify-center text-center';
+}
+
+// Text drawn beside the shape sits on the canvas, so only text inside it needs to contrast with the fill.
+function textColor(shape: ShapeElement): string {
+    const outside = ['person', 'icon', 'frame', 'text'].includes(shape.kind);
+
+    return outside ? '#111827' : contrastText(shape.fill);
 }

@@ -22,7 +22,8 @@ export type ShapeKind =
     | 'person'
     | 'text'
     | 'sticky'
-    | 'frame';
+    | 'frame'
+    | 'icon';
 
 export interface ShapeElement {
     id: string;
@@ -37,6 +38,8 @@ export interface ShapeElement {
     stroke: string;
     fontSize: number;
     z: number;
+    /** The `library:name` key of an icon shape's glyph. */
+    icon?: string;
 }
 
 export type ArrowStyle = 'end' | 'both' | 'none';

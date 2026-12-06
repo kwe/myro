@@ -168,7 +168,7 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                             boardId={board.id}
                             me={me}
                             isOwner={is_owner}
-                            flush={sync.flush}
+                            currentElements={() => sync.elementsRef.current}
                             onRestore={(elements) => {
                                 setSelection([]);
                                 history.restore(elements);

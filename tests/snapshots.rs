@@ -17,13 +17,14 @@ async fn snapshot_of(board: &Board, user: &User, name: &str) -> laravel::Result<
 }
 
 #[laravel::test]
-async fn members_save_named_snapshots_of_the_stored_board(app: Application) -> laravel::Result<()> {
+async fn members_save_named_snapshots_of_the_board_they_see(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let board = board_for(&user).await?;
+    let visible = json!({ "s": sticky("s", "not saved to the board yet") });
 
     app.post(format!("/boards/{}/snapshots", board.id))
         .acting_as(&user)
-        .json(json!({ "name": "Before the refactor" }))
+        .json(json!({ "name": "Before the refactor", "elements": visible }))
         .await
         .assert_ok()
         .assert_json_path("snapshot.name", "Before the refactor")
@@ -36,7 +37,24 @@ async fn members_save_named_snapshots_of_the_stored_board(app: Application) -> l
         .expect("snapshot was saved");
 
     assert_eq!(snapshot.user_id, user.id);
-    assert_eq!(snapshot.elements, board.elements);
+    assert_eq!(snapshot.elements, visible);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn snapshots_reject_malformed_elements(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    app.post(format!("/boards/{}/snapshots", board.id))
+        .acting_as(&user)
+        .json(json!({ "name": "Broken", "elements": { "x": { "id": "x", "type": "blob" } } }))
+        .await
+        .assert_invalid(&["elements.x"]);
+
+    app.assert_database_missing("snapshots", json!({ "board_id": board.id }))
+        .await;
 
     Ok(())
 }
@@ -82,7 +100,6 @@ async fn the_history_lists_newest_snapshots_first_without_their_elements(app: Ap
     let user = User::factory().create().await?;
     let board = board_for(&user).await?;
     snapshot_of(&board, &user, "first").await?;
-    app.travel(5.minutes());
     snapshot_of(&board, &user, "second").await?;
 
     app.get(format!("/boards/{}/snapshots", board.id))
@@ -92,6 +109,38 @@ async fn the_history_lists_newest_snapshots_first_without_their_elements(app: Ap
         .assert_json_path("snapshots.0.name", "second")
         .assert_json_path("snapshots.1.name", "first")
         .assert_json_missing_path("snapshots.0.elements");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn older_snapshots_load_a_page_at_a_time(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    for n in 1..=31 {
+        snapshot_of(&board, &user, &format!("v{n}")).await?;
+    }
+
+    let first = app
+        .get(format!("/boards/{}/snapshots", board.id))
+        .acting_as(&user)
+        .await;
+    first
+        .assert_ok()
+        .assert_json_count_at("snapshots", 30)
+        .assert_json_path("snapshots.0.name", "v31")
+        .assert_json_path("has_more", true);
+
+    let oldest_seen = first.json()["snapshots"][29]["id"].as_u64().unwrap();
+
+    app.get(format!("/boards/{}/snapshots?before={oldest_seen}", board.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_json_count_at("snapshots", 1)
+        .assert_json_path("snapshots.0.name", "v1")
+        .assert_json_path("has_more", false);
 
     Ok(())
 }

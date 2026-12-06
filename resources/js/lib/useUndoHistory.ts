@@ -62,32 +62,41 @@ export function useUndoHistory(elementsRef: { current: Elements }, change: Chang
         [change, elementsRef, record],
     );
 
-    /** Move each element from `from` to `to`, leaving alone any element that no longer looks like `from`. */
+    /**
+     * Move each element from `from` to `to`, leaving alone any element that no longer looks like `from`. Returns the
+     * part of the step that moved, so skipped elements never come back on a later undo or redo.
+     */
     const travel = useCallback(
-        (from: ElementStates, to: ElementStates): boolean => {
+        (from: ElementStates, to: ElementStates): [ElementStates, ElementStates] | null => {
             const current = elementsRef.current;
+            const moved: [ElementStates, ElementStates] = [{}, {}];
             const upserts: BoardElement[] = [];
             const deletes: string[] = [];
 
             Object.entries(to).forEach(([id, target]) => {
-                if (!sameElement(current[id] ?? null, from[id] ?? null)) {
+                const origin = from[id] ?? null;
+
+                if (!sameElement(current[id] ?? null, origin) || sameElement(origin, target)) {
                     return;
                 }
 
+                moved[0][id] = origin;
+                moved[1][id] = target;
+
                 if (target) {
                     upserts.push(target);
-                } else if (current[id]) {
+                } else {
                     deletes.push(id);
                 }
             });
 
             if (upserts.length === 0 && deletes.length === 0) {
-                return false;
+                return null;
             }
 
             change(upserts, deletes);
 
-            return true;
+            return moved;
         },
         [change, elementsRef],
     );
@@ -95,8 +104,10 @@ export function useUndoHistory(elementsRef: { current: Elements }, change: Chang
     const undo = useCallback(() => {
         // Steps a collaborator has fully overwritten have nothing left to undo, so fall through to the one before.
         for (let step = stacks.current.undo.pop(); step; step = stacks.current.undo.pop()) {
-            if (travel(step.after, step.before)) {
-                stacks.current.redo.push(step);
+            const moved = travel(step.after, step.before);
+
+            if (moved) {
+                stacks.current.redo.push({ after: moved[0], before: moved[1] });
                 break;
             }
         }
@@ -106,8 +117,10 @@ export function useUndoHistory(elementsRef: { current: Elements }, change: Chang
 
     const redo = useCallback(() => {
         for (let step = stacks.current.redo.pop(); step; step = stacks.current.redo.pop()) {
-            if (travel(step.before, step.after)) {
-                stacks.current.undo.push(step);
+            const moved = travel(step.before, step.after);
+
+            if (moved) {
+                stacks.current.undo.push({ before: moved[0], after: moved[1] });
                 break;
             }
         }

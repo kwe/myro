@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { initials, memberColor } from '../../lib/colors';
@@ -9,31 +9,62 @@ interface Props {
     boardId: number;
     me: User;
     isOwner: boolean;
-    flush: () => Promise<boolean>;
+    currentElements: () => Elements;
     onRestore: (elements: Elements) => void;
     onClose: () => void;
 }
 
-export function HistoryPanel({ boardId, me, isOwner, flush, onRestore, onClose }: Props) {
+export function HistoryPanel({ boardId, me, isOwner, currentElements, onRestore, onClose }: Props) {
     const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [confirming, setConfirming] = useState<number | null>(null);
     const [restored, setRestored] = useState<number | null>(null);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+
+    /** Append a page of older snapshots, keeping any saved meanwhile and never listing one twice. */
+    const loadPage = useCallback(
+        async (before?: number) => {
+            const query = before ? `?before=${before}` : '';
+            const response = await fetch(`/boards/${boardId}/snapshots${query}`, {
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+            });
+
+            if (!response.ok) {
+                throw new HttpError(response.status);
+            }
+
+            const page = (await response.json()) as { snapshots: Snapshot[]; has_more: boolean };
+
+            setSnapshots((list) => {
+                const merged = [...(list ?? []), ...page.snapshots];
+
+                return merged.filter((snapshot, index) => merged.findIndex((s) => s.id === snapshot.id) === index);
+            });
+            setHasMore(page.has_more);
+        },
+        [boardId],
+    );
 
     useEffect(() => {
-        let cancelled = false;
+        loadPage().catch(() => setError('Couldn’t load the version history.'));
+    }, [loadPage]);
 
-        fetch(`/boards/${boardId}/snapshots`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-            .then((response) => (response.ok ? response.json() : Promise.reject(new HttpError(response.status))))
-            .then((body: { snapshots: Snapshot[] }) => !cancelled && setSnapshots(body.snapshots))
-            .catch(() => !cancelled && setError('Couldn’t load the version history.'));
+    const loadOlder = async () => {
+        const oldest = snapshots?.[snapshots.length - 1];
+        setLoadingMore(true);
 
-        return () => {
-            cancelled = true;
-        };
-    }, [boardId]);
+        try {
+            await loadPage(oldest?.id);
+        } catch {
+            setError('Couldn’t load older versions.');
+        } finally {
+            setLoadingMore(false);
+        }
+    };
 
     const save = async (event: FormEvent) => {
         event.preventDefault();
@@ -41,12 +72,10 @@ export function HistoryPanel({ boardId, me, isOwner, flush, onRestore, onClose }
         setError(null);
 
         try {
-            if (!(await flush())) {
-                setError('Your latest changes haven’t saved yet. Try again in a moment.');
-                return;
-            }
-
-            const response = await sendJson('POST', `/boards/${boardId}/snapshots`, { name: name.trim() });
+            const response = await sendJson('POST', `/boards/${boardId}/snapshots`, {
+                name: name.trim(),
+                elements: currentElements(),
+            });
             const { snapshot } = (await response.json()) as { snapshot: Snapshot };
 
             setSnapshots((list) => [snapshot, ...(list ?? [])]);
@@ -201,6 +230,18 @@ export function HistoryPanel({ boardId, me, isOwner, flush, onRestore, onClose }
                         </div>
                     </li>
                 ))}
+                {hasMore && (
+                    <li>
+                        <button
+                            type="button"
+                            onClick={() => void loadOlder()}
+                            disabled={loadingMore}
+                            className="w-full rounded-lg px-2 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+                        >
+                            {loadingMore ? 'Loading…' : 'Load older versions'}
+                        </button>
+                    </li>
+                )}
             </ol>
         </aside>
     );

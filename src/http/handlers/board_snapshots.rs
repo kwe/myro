@@ -1,32 +1,52 @@
+use std::collections::HashMap;
+
 use laravel::http::NoContent;
 use laravel::model::create;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{Board, Snapshot, User};
+use crate::support::elements;
+
+const PAGE: u64 = 30;
+
+#[laravel::query]
+pub struct HistoryPage {
+    before: Option<u64>,
+}
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewSnapshot {
     #[validate(required, max_length(120))]
     pub name: String,
+    #[serde(default)]
+    #[validate(max_items(10000))]
+    pub elements: HashMap<String, Value>,
 }
 
-pub async fn index(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+/// Newest first, a page at a time; pass the last id seen as `before` to load older snapshots.
+pub async fn index(
+    board: Board,
+    Authenticated(user): Authenticated<User>,
+    Query(page): Query<HistoryPage>,
+) -> laravel::Result<Json<Value>> {
     board.authorize_member(&user).await?;
 
-    let snapshots = board
-        .snapshots()
-        .with(Snapshot::user)
-        .latest(Snapshot::created_at)
-        .limit(100)
-        .get()
-        .await?;
+    let mut query = board.snapshots().with(Snapshot::user);
 
-    Ok(Json(json!({ "snapshots": snapshots })))
+    if let Some(before) = page.before {
+        query = query.filter(Snapshot::id.lt(before));
+    }
+
+    let mut snapshots = query.latest(Snapshot::id).limit(PAGE + 1).get().await?;
+    let has_more = snapshots.len() as u64 > PAGE;
+    snapshots.truncate(PAGE as usize);
+
+    Ok(Json(json!({ "snapshots": snapshots, "has_more": has_more })))
 }
 
-/// Copies the board's stored elements, so clients save their pending edits before asking for a snapshot.
+/// Stores the elements the member sees, which can include collaborators' edits that haven't reached the server yet.
 pub async fn store(
     board: Board,
     Authenticated(user): Authenticated<User>,
@@ -34,11 +54,16 @@ pub async fn store(
 ) -> laravel::Result<Json<Value>> {
     board.authorize_member(&user).await?;
 
+    let elements = match elements::validated(input.elements) {
+        Ok(elements) => elements,
+        Err((key, message)) => laravel::validation::invalid!(format!("elements.{key}") => message),
+    };
+
     let snapshot = create!(Snapshot {
         board: &board,
         user: &user,
         name: &input.name,
-        elements: board.elements.clone(),
+        elements,
     })
     .await?;
     let snapshot = Snapshot::query().with(Snapshot::user).find_or_fail(snapshot.id).await?;

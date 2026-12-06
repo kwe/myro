@@ -65,7 +65,7 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
   - Edits and cursor positions travel between browsers as client events (whispers). This keeps dragging smooth without a round trip to the server. Saves are debounced and batched.
   - Comments are stored over HTTP and broadcast as `CommentPosted` and `CommentDeleted` events through the queue.
 - **Undo** is per person (`resources/js/lib/useUndoHistory.ts`). Each step remembers the before and after state of the elements you touched. Undo and redo only move an element that still matches what you left, so anything a collaborator has changed since is skipped, and a step with nothing left to revert is passed over.
-- **Snapshots** are rows in `snapshots` holding a copy of the board's stored `elements`. The client saves pending edits before it asks for one. Restoring fetches the snapshot and applies the difference as an ordinary change, so it syncs live, saves like any edit and can be undone.
+- **Snapshots** are rows in `snapshots` holding a validated copy of the elements the member sees when they save, including collaborators' edits that are still on their way to the server. The panel loads them 30 at a time. Restoring fetches the snapshot and applies the difference as an ordinary change, so it syncs live, saves like any edit and can be undone.
 - **Templates** live in `resources/js/lib/templates.ts`. They are sent as the board's initial elements when the board is created.
 
 | Where | What |

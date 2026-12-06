@@ -7,6 +7,7 @@ import { Editor } from '../../components/board/Editor';
 import { FollowBanner, PresenterControls } from '../../components/board/Following';
 import { HistoryPanel } from '../../components/board/HistoryPanel';
 import { ROLE_LABELS, ShareDialog } from '../../components/board/ShareDialog';
+import { SlideOver } from '../../components/board/SlideOver';
 import { icons } from '../../components/board/icons';
 import { Logo } from '../../components/Logo';
 import { NotificationBell } from '../../components/NotificationBell';
@@ -351,7 +352,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                         )}
                     </div>
 
-                    {commentsOpen && !presenting && (
+                    <SlideOver open={commentsOpen && !presenting}>
                         <CommentsPanel
                             key={target?.id ?? 'board'}
                             boardId={board.id}
@@ -369,9 +370,9 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                                 setHighlightId(null);
                             }}
                         />
-                    )}
+                    </SlideOver>
 
-                    {historyOpen && !presenting && (
+                    <SlideOver open={historyOpen && !presenting} unmountWhenClosed>
                         <HistoryPanel
                             boardId={board.id}
                             me={me}
@@ -384,7 +385,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             }}
                             onClose={() => setHistoryOpen(false)}
                         />
-                    )}
+                    </SlideOver>
                 </div>
             </div>
 

@@ -144,11 +144,13 @@ function Swatches({
     ring?: boolean;
 }) {
     return (
-        <div className="flex items-center gap-1" title={title}>
+        <div className="flex items-center gap-1" title={title} role="group" aria-label={title}>
             {colors.map((color) => (
                 <button
                     key={color}
                     type="button"
+                    aria-label={`${title} ${color === 'transparent' ? 'none' : color}`}
+                    aria-pressed={value === color}
                     onClick={() => onPick(color)}
                     className={`h-5 w-5 rounded-full border ${value === color ? 'ring-2 ring-indigo-500 ring-offset-1' : ''}`}
                     style={

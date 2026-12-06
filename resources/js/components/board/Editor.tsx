@@ -369,7 +369,7 @@ export function Editor({
                 const step = event.shiftKey ? GRID * 5 : GRID;
                 const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
                 const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
-                commit(selectedElements.filter(isShape).map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
+                commit(movableShapes(selection).map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
                 return;
             }
 
@@ -733,15 +733,14 @@ export function Editor({
         }
 
         const clone = svg.cloneNode(true) as SVGSVGElement;
+        inlineTextStyles(svg, clone);
         const content = clone.querySelector('[data-layer="content"]');
         clone.querySelectorAll('[data-export="skip"]').forEach((node) => node.remove());
         content?.setAttribute('transform', '');
         clone.setAttribute('viewBox', `${box.x - 40} ${box.y - 60} ${box.w + 80} ${box.h + 120}`);
         clone.setAttribute('width', String(box.w + 80));
         clone.setAttribute('height', String(box.h + 120));
-        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-
-        const blob = new Blob([clone.outerHTML], { type: 'image/svg+xml' });
+        const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = 'myro-board.svg';
@@ -849,6 +848,7 @@ export function Editor({
                             elements={elements}
                             selected={selected.has(c.id)}
                             editing={editingId === c.id}
+                            commentCount={commentCounts[c.id] ?? 0}
                         />
                     ))}
 
@@ -892,7 +892,7 @@ export function Editor({
 
                     {Object.values(cursors).map((cursor) => (
                         <g
-                            key={cursor.id}
+                            key={cursor.client}
                             transform={`translate(${cursor.x} ${cursor.y}) scale(${1 / viewport.zoom})`}
                             pointerEvents="none"
                             data-export="skip"
@@ -998,6 +998,52 @@ export function Editor({
     );
 }
 
+const EXPORTED_STYLES = [
+    'display',
+    'align-items',
+    'justify-content',
+    'width',
+    'height',
+    'overflow',
+    'white-space',
+    'overflow-wrap',
+    'word-break',
+    'text-align',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'line-height',
+    'color',
+    'background-color',
+    'border-radius',
+    'padding',
+];
+
+/** Tailwind classes don't travel with a downloaded SVG, so copy the computed text styles onto the clone... */
+function inlineTextStyles(source: SVGSVGElement, clone: SVGSVGElement) {
+    const originals = source.querySelectorAll('foreignObject *');
+    const copies = clone.querySelectorAll('foreignObject *');
+
+    originals.forEach((original, i) => {
+        const copy = copies[i] as HTMLElement | undefined;
+
+        if (!copy) {
+            return;
+        }
+
+        const computed = getComputedStyle(original);
+        copy.setAttribute(
+            'style',
+            EXPORTED_STYLES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';'),
+        );
+        copy.removeAttribute('class');
+    });
+
+    clone
+        .querySelectorAll('foreignObject > *')
+        .forEach((node) => node.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'));
+}
+
 function resized(original: ShapeElement, handle: Handle, dx: number, dy: number): ShapeElement {
     const min = 30;
     let { x, y, w, h } = original;
@@ -1029,11 +1075,13 @@ function ConnectorView({
     elements,
     selected,
     editing,
+    commentCount,
 }: {
     connector: ConnectorElement;
     elements: Elements;
     selected: boolean;
     editing: boolean;
+    commentCount: number;
 }) {
     const from = elements[connector.from];
     const to = elements[connector.to];
@@ -1066,6 +1114,14 @@ function ConnectorView({
                         </span>
                     </div>
                 </foreignObject>
+            )}
+            {commentCount > 0 && (
+                <g transform={`translate(${mid.x + (connector.label ? 70 : 10)} ${mid.y - 14})`} pointerEvents="none">
+                    <circle r={10} fill="#6366f1" />
+                    <text textAnchor="middle" dy="4" fontSize="11" fill="#fff" fontWeight="600">
+                        {commentCount}
+                    </text>
+                </g>
             )}
         </g>
     );

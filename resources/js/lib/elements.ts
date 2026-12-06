@@ -102,7 +102,9 @@ export function layered(elements: Elements): {
     connectors: ConnectorElement[];
     shapes: ShapeElement[];
 } {
-    const all = Object.values(elements).sort((a, b) => a.z - b.z);
+    const all = Object.values(elements)
+        .filter((e): e is BoardElement => typeof e === 'object' && e !== null && typeof e.id === 'string')
+        .sort((a, b) => a.z - b.z);
 
     return {
         frames: all.filter((e): e is ShapeElement => e.type === 'shape' && e.kind === 'frame'),

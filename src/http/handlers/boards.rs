@@ -7,6 +7,7 @@ use laravel::str;
 use serde_json::Value;
 
 use crate::models::{Board, Comment, User};
+use crate::support::elements;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -41,7 +42,10 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewBoard>,
 ) -> laravel::Result<Redirect> {
-    let elements = Value::Object(input.elements.into_iter().collect());
+    let elements = match elements::validated(input.elements) {
+        Ok(elements) => elements,
+        Err((key, message)) => laravel::validation::invalid!(format!("elements.{key}") => message),
+    };
 
     let board = create!(Board {
         user: &user,

@@ -3,25 +3,28 @@ import { echo } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { BoardElement, Elements, User } from '../types';
+import { newId } from './elements';
 import { sendJson } from './http';
 
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
 
 export interface RemoteCursor {
     id: number;
+    client: string;
     name: string;
     x: number;
     y: number;
 }
 
 interface OpsMessage {
-    from: number;
+    from: string;
     upserts: BoardElement[];
     deletes: string[];
 }
 
 interface CursorMessage {
-    from: number;
+    from: string;
+    user: number;
     name: string;
     x: number;
     y: number;
@@ -33,6 +36,8 @@ interface ChannelLike {
 
 const WHISPER_BYTES = 8000;
 const SAVE_DELAY = 400;
+const MAX_DELETES = 500;
+const KEEPALIVE_BYTES = 60_000;
 
 /**
  * Keeps a board's elements in sync: applies local changes, relays them to collaborators through Reverb whispers,
@@ -41,7 +46,7 @@ const SAVE_DELAY = 400;
 export function useBoardSync(boardId: number, me: User, initial: Elements) {
     const [elements, setElements] = useState<Elements>(initial);
     const [members, setMembers] = useState<User[]>([]);
-    const [cursors, setCursors] = useState<Record<number, RemoteCursor>>({});
+    const [cursors, setCursors] = useState<Record<string, RemoteCursor>>({});
     const [status, setStatus] = useState<SaveStatus>('saved');
 
     const elementsRef = useRef(elements);
@@ -52,6 +57,7 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
     const saveTimer = useRef<number | undefined>(undefined);
     const whisperTimer = useRef<number | undefined>(undefined);
     const lastCursor = useRef(0);
+    const clientId = useRef(newId()).current;
 
     const apply = useCallback((upserts: BoardElement[], deletes: string[]) => {
         const next = { ...elementsRef.current };
@@ -80,13 +86,13 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         }
 
         for (const batch of batches(Object.values(upserts))) {
-            channel.whisper('ops', { from: me.id, upserts: batch, deletes: [] });
+            channel.whisper('ops', { from: clientId, upserts: batch, deletes: [] });
         }
 
         if (deletes.size > 0) {
-            channel.whisper('ops', { from: me.id, upserts: [], deletes: [...deletes] });
+            channel.whisper('ops', { from: clientId, upserts: [], deletes: [...deletes] });
         }
-    }, [me.id]);
+    }, [clientId]);
 
     /** Sends one batch at a time so an older batch can never land after a newer one... */
     const save = useCallback(async () => {
@@ -96,13 +102,11 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             return;
         }
 
-        const batch = pending.current;
-
-        if (isEmpty(batch)) {
+        if (isEmpty(pending.current)) {
             return;
         }
 
-        pending.current = emptyBatch();
+        const batch = takeBatch(pending.current);
         inFlight.current = batch;
         setStatus('saving');
 
@@ -206,9 +210,9 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             }
 
             lastCursor.current = now;
-            channelRef.current?.whisper('cursor', { from: me.id, name: me.name, x, y });
+            channelRef.current?.whisper('cursor', { from: clientId, user: me.id, name: me.name, x, y });
         },
-        [me.id, me.name],
+        [clientId, me.id, me.name],
     );
 
     useEffect(() => {
@@ -225,21 +229,29 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             .joining((member: User) => setMembers((list) => [...list.filter((m) => m.id !== member.id), member]))
             .leaving((member: User) => {
                 setMembers((list) => list.filter((m) => m.id !== member.id));
-                setCursors((all) => {
-                    const next = { ...all };
-                    delete next[member.id];
-                    return next;
-                });
+                setCursors((all) =>
+                    Object.fromEntries(Object.entries(all).filter(([, cursor]) => cursor.id !== member.id)),
+                );
             })
             .listenForWhisper('ops', (message: OpsMessage) => {
-                if (message.from !== me.id) {
+                if (message.from !== clientId) {
                     apply(message.upserts, message.deletes);
                 }
             })
             .listenForWhisper('cursor', (message: CursorMessage) => {
+                if (message.from === clientId) {
+                    return;
+                }
+
                 setCursors((all) => ({
                     ...all,
-                    [message.from]: { id: message.from, name: message.name, x: message.x, y: message.y },
+                    [message.from]: {
+                        id: message.user,
+                        client: message.from,
+                        name: message.name,
+                        x: message.x,
+                        y: message.y,
+                    },
                 }));
             })
             .listen('CommentPosted', () => router.reload({ only: ['comments'] }))
@@ -249,23 +261,41 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             channelRef.current = null;
             echo().leave(name);
         };
-    }, [boardId, me.id, apply, reconcile]);
+    }, [boardId, clientId, apply, reconcile]);
 
     useEffect(() => {
-        const flush = () => {
-            const batch = inFlight.current ? requeue(cloneBatch(pending.current), inFlight.current) : pending.current;
+        const unsaved = () => {
+            const batch = cloneBatch(pending.current);
 
-            if (!isEmpty(batch)) {
-                void sendJson('PATCH', `/boards/${boardId}/elements`, toPayload(batch), true).catch(() => {});
-                pending.current = emptyBatch();
+            return inFlight.current ? requeue(batch, inFlight.current) : batch;
+        };
+
+        // A closing tab can only send one small keepalive request, so warn instead when the changes don't fit...
+        const onBeforeUnload = (event: BeforeUnloadEvent) => {
+            const batch = unsaved();
+
+            if (isEmpty(batch)) {
+                return;
+            }
+
+            const body = toPayload(batch);
+
+            if (batch.deletes.size <= MAX_DELETES && JSON.stringify(body).length < KEEPALIVE_BYTES) {
+                void sendJson('PATCH', `/boards/${boardId}/elements`, body, true).catch(() => {});
+            } else {
+                event.preventDefault();
             }
         };
 
-        window.addEventListener('beforeunload', flush);
+        window.addEventListener('beforeunload', onBeforeUnload);
 
         return () => {
-            window.removeEventListener('beforeunload', flush);
-            flush();
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            window.clearTimeout(saveTimer.current);
+
+            // Navigating within the app keeps the page alive, so finish saving with ordinary, ordered requests...
+            void saveAll(boardId, unsaved());
+            pending.current = emptyBatch();
         };
     }, [boardId]);
 
@@ -291,6 +321,32 @@ function isEmpty(batch: Batch): boolean {
 
 function toPayload(batch: Batch) {
     return { upserts: batch.upserts, deletes: [...batch.deletes] };
+}
+
+/** Moves everything out of `pending` into a new batch, leaving behind any deletes over the server's per-request limit... */
+function takeBatch(pending: Batch): Batch {
+    const deletes = [...pending.deletes];
+    const batch: Batch = { upserts: pending.upserts, deletes: new Set(deletes.slice(0, MAX_DELETES)) };
+
+    pending.upserts = {};
+    pending.deletes = new Set(deletes.slice(MAX_DELETES));
+
+    return batch;
+}
+
+async function saveAll(boardId: number, batch: Batch): Promise<void> {
+    while (!isEmpty(batch)) {
+        const chunk = takeBatch(batch);
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                await sendJson('PATCH', `/boards/${boardId}/elements`, toPayload(chunk));
+                break;
+            } catch {
+                await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+            }
+        }
+    }
 }
 
 /** Put an older batch's operations back into `target`, skipping any element `target` already has a newer change for... */

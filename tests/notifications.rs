@@ -1,7 +1,7 @@
 mod support;
 
 use app::events::NotificationCreated;
-use app::models::{Comment, Notification, NotificationKind, User};
+use app::models::{Comment, Notification, NotificationKind, Role, User};
 use laravel::broadcast;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -10,7 +10,7 @@ use support::board_for;
 
 async fn notify(recipient: &User, actor: &User) -> laravel::Result<Notification> {
     let board = board_for(actor).await?;
-    board.members().attach(recipient).await?;
+    board.add_member(recipient, Role::Commenter).await?;
     let comment = create!(Comment {
         board: &board,
         user: actor,
@@ -33,7 +33,7 @@ async fn new_notifications_are_broadcast_to_their_recipient(app: Application) ->
     let owner = User::factory().create().await?;
     let teammate = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach(&teammate).await?;
+    board.add_member(&teammate, Role::Commenter).await?;
     let broadcasts = broadcast::fake();
 
     app.post(format!("/boards/{}/comments", board.id))

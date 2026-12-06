@@ -36,7 +36,8 @@ export type ShapeKind =
     | 'person'
     | 'text'
     | 'sticky'
-    | 'frame';
+    | 'frame'
+    | 'icon';
 
 export interface ShapeElement {
     id: string;
@@ -51,6 +52,8 @@ export interface ShapeElement {
     stroke: string;
     fontSize: number;
     z: number;
+    /** The `library:name` key of an icon shape's glyph. */
+    icon?: string;
 }
 
 export type ArrowStyle = 'end' | 'both' | 'none';
@@ -78,9 +81,35 @@ export interface Board {
     user_id: number;
     name: string;
     elements: Elements;
+    tags: string[];
     created_at: string;
     updated_at: string;
     user?: User;
+}
+
+export interface Membership {
+    role: Role;
+    folder_id: number | null;
+    favorited_at: string | null;
+}
+
+export type DashboardBoard = Omit<Board, 'elements'> & {
+    element_count: number;
+    matches: string[];
+    join: Membership;
+};
+
+export interface Folder {
+    id: number;
+    name: string;
+    boards_count: number;
+}
+
+export interface BoardFilters {
+    q: string;
+    folder: number | null;
+    tag: string | null;
+    favorites: boolean;
 }
 
 export interface Comment {
@@ -95,4 +124,26 @@ export interface Comment {
     created_at: string;
     user?: User;
     resolved_by?: User | null;
+}
+
+export type Role = 'viewer' | 'commenter' | 'editor';
+
+export interface Member extends User {
+    role: Role;
+    is_owner: boolean;
+}
+
+export interface Sharing {
+    invite_url: string;
+    invite_role: Role;
+    public_url: string | null;
+}
+
+export interface Snapshot {
+    id: number;
+    board_id: number;
+    user_id: number;
+    name: string;
+    created_at: string;
+    user?: User;
 }

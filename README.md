@@ -23,6 +23,14 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
     <td align="center">Drawing from a blank board</td>
     <td align="center">Properties bar and a teammate's live cursor</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/08-version-history.png" alt="Version history panel with two named snapshots and a restore confirmation"></td>
+    <td><img src="docs/screenshots/09-restored-for-collaborator.png" alt="A collaborator's view after the board was restored to its first snapshot"></td>
+  </tr>
+  <tr>
+    <td align="center">Named snapshots in the version history</td>
+    <td align="center">A restore reaches collaborators live</td>
+  </tr>
 </table>
 
 ## Features
@@ -34,7 +42,8 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 - **Templates**: blank, system architecture, flowchart, cloud network layout, event-driven services and planning retro.
 - **Realtime**: live edits, cursors and presence avatars. New comments appear without a refresh.
 - **Sharing**: an invite link adds anyone who is signed in to the board.
-- **Editing**: undo and redo, duplicate, copy and paste, arrow-key nudging, snap to grid, zoom and pan, fit to content and SVG export.
+- **Version history**: save named snapshots of a board and restore any of them for everyone. A restore is one undo step.
+- **Editing**: per-person undo and redo that never reverts a collaborator's edits, duplicate, copy and paste, arrow-key nudging, snap to grid, zoom and pan, fit to content and SVG export.
 
 ### Keyboard shortcuts
 
@@ -55,14 +64,18 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 - **Realtime** runs on Reverb, the WebSocket server built into Laravel for Rust (`reverb:start`). Each board has a presence channel, `boards.{id}`, which is authorized in `src/routes/channels.rs` for board members only.
   - Edits and cursor positions travel between browsers as client events (whispers). This keeps dragging smooth without a round trip to the server. Saves are debounced and batched.
   - Comments are stored over HTTP and broadcast as `CommentPosted` and `CommentDeleted` events through the queue.
+- **Undo** is per person (`resources/js/lib/useUndoHistory.ts`). Each step remembers the before and after state of the elements you touched. Undo and redo only move an element that still matches what you left, so anything a collaborator has changed since is skipped, and a step with nothing left to revert is passed over.
+- **Snapshots** are rows in `snapshots` holding a validated copy of the elements the member sees when they save, including collaborators' edits that are still on their way to the server. The panel loads them 30 at a time. Restoring fetches the snapshot and applies the difference as an ordinary change, so it syncs live, saves like any edit and can be undone.
 - **Templates** live in `resources/js/lib/templates.ts`. They are sent as the board's initial elements when the board is created.
 
 | Where | What |
 | --- | --- |
-| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment` (threads and replies), `Notification`, `User` |
-| `src/http/handlers/` | `boards`, `board_elements`, `comments`, `comment_resolutions`, `notifications`, `notification_reads`, `board_invites`, `sessions`, `registrations` |
+| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment` (threads and replies), `Notification`, `Snapshot`, `User` |
+| `src/http/handlers/` | `boards`, `board_elements`, `board_snapshots`, `comments`, `comment_resolutions`, `notifications`, `notification_reads`, `board_invites`, `sessions`, `registrations` |
 | `src/events/mod.rs` | Comment and notification broadcast events |
-| `resources/js/components/board/Editor.tsx` | Canvas, tools, selection, connectors, undo |
+| `resources/js/components/board/Editor.tsx` | Canvas, tools, selection, connectors |
+| `resources/js/lib/useUndoHistory.ts` | Per-person undo and redo, snapshot restore |
+| `resources/js/components/board/HistoryPanel.tsx` | Version history panel |
 | `resources/js/lib/useBoardSync.ts` | Realtime sync and persistence |
 
 ## Running locally
@@ -89,7 +102,7 @@ Open http://localhost:8000, create an account and pick a template. To try collab
 ## Tests
 
 ```sh
-cargo test                 # HTTP feature tests (auth, boards, element merging, comments, invites)
+cargo test                 # HTTP feature tests (auth, boards, element merging, comments, invites, snapshots)
 npm run types:check
 npm run check
 ```
@@ -97,6 +110,6 @@ npm run check
 ## Known limits of this MVP
 
 - Concurrent edits to the same element use last write wins. There is no CRDT.
-- Undo history covers only your own changes in the current session.
+- Undo history covers only your own changes in the current session. Snapshots are kept until someone deletes them.
 - Anyone with a board's invite link who is signed in can join it, and there are no read-only roles yet.
 - `reverb:start` is meant for development. In production, use managed Reverb, for example on Laravel Cloud.

@@ -3,7 +3,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::events::CommentUpdated;
-use crate::models::{Board, Comment, User};
+use crate::models::{Board, Comment, Role, User};
 
 pub async fn store(
     board: Board,
@@ -27,7 +27,7 @@ async fn resolve(
     user: &User,
     resolver: Option<&User>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(user).await?;
+    board.authorize(user, Role::Commenter).await?;
     laravel::abort_if(comment.is_reply(), 404)?;
 
     update!(comment {
@@ -44,6 +44,7 @@ async fn resolve(
 
     broadcast::event(CommentUpdated {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment,
     })
     .to_others()

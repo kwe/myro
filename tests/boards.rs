@@ -2,6 +2,7 @@ mod support;
 
 use app::models::{Board, User};
 use laravel::testing::prelude::*;
+use serde_json::Value;
 
 use support::{board_for, sticky};
 
@@ -76,8 +77,10 @@ async fn members_can_open_a_board(app: Application) -> laravel::Result<()> {
         .component("Boards/Show")
         .equals("board.elements.a.text", "API")
         .equals("is_owner", true)
-        .has("share_url")
-        .missing("board.share_token");
+        .equals("role", "editor")
+        .has("sharing.invite_url")
+        .missing("board.share_token")
+        .missing("board.public_token");
 
     Ok(())
 }
@@ -267,6 +270,46 @@ async fn blank_labels_and_text_are_kept_as_empty_strings(app: Application) -> la
     let board = Board::find_or_fail(board.id).await?;
     assert_eq!(board.elements["c"]["label"], "");
     assert_eq!(board.elements["n"]["text"], "");
+
+    Ok(())
+}
+
+fn icon(id: &str, key: Option<&str>) -> Value {
+    json!({
+        "id": id, "type": "shape", "kind": "icon", "x": 0, "y": 0, "w": 64, "h": 64,
+        "text": "Lambda", "fill": "#ea580c", "stroke": "#ea580c", "fontSize": 13, "z": 1, "icon": key
+    })
+}
+
+#[laravel::test]
+async fn library_icons_can_be_added_to_a_board(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&user)
+        .json(json!({ "upserts": { "fn": icon("fn", Some("aws:lambda")) } }))
+        .await
+        .assert_no_content();
+
+    let board = Board::find_or_fail(board.id).await?;
+    assert_eq!(board.elements["fn"]["icon"], "aws:lambda");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn icon_shapes_without_a_library_key_are_rejected(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    for key in [None, Some("not a key")] {
+        app.patch(format!("/boards/{}/elements", board.id))
+            .acting_as(&user)
+            .json(json!({ "upserts": { "fn": icon("fn", key) } }))
+            .await
+            .assert_invalid(&["upserts.fn"]);
+    }
 
     Ok(())
 }

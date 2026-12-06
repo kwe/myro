@@ -11,6 +11,7 @@ interface Props {
     boardId: number;
     me: User;
     isOwner: boolean;
+    canComment: boolean;
     comments: Comment[];
     members: User[];
     target: BoardElement | null;
@@ -24,6 +25,7 @@ export function CommentsPanel({
     boardId,
     me,
     isOwner,
+    canComment,
     comments,
     members,
     target,
@@ -91,6 +93,7 @@ export function CommentsPanel({
         boardId,
         me,
         isOwner,
+        canComment,
         members,
         replies,
         highlightId,
@@ -150,27 +153,37 @@ export function CommentsPanel({
                 {showResolved && resolved.map((thread) => <Thread key={thread.id} thread={thread} {...threadProps} />)}
             </div>
 
-            <form onSubmit={submit} className="border-t border-slate-200 p-3">
-                <MentionInput
-                    value={body}
-                    onChange={setBody}
-                    onSubmit={submit}
-                    members={members.filter((m) => m.id !== me.id)}
-                    placeholder={
-                        target ? 'Comment on this element… Use @ to mention' : 'Comment on the board… Use @ to mention'
-                    }
-                />
-                {error && <p className="text-xs text-red-600">{error}</p>}
-                <div className="mt-2 flex justify-end">
-                    <button
-                        type="submit"
-                        disabled={posting || !body.trim()}
-                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-                    >
-                        Comment
-                    </button>
-                </div>
-            </form>
+            {!canComment && (
+                <p className="border-t border-slate-200 p-3 text-xs text-slate-500">
+                    You have view-only access, so you can read comments but not add them.
+                </p>
+            )}
+
+            {canComment && (
+                <form onSubmit={submit} className="border-t border-slate-200 p-3">
+                    <MentionInput
+                        value={body}
+                        onChange={setBody}
+                        onSubmit={submit}
+                        members={members.filter((m) => m.id !== me.id)}
+                        placeholder={
+                            target
+                                ? 'Comment on this element… Use @ to mention'
+                                : 'Comment on the board… Use @ to mention'
+                        }
+                    />
+                    {error && <p className="text-xs text-red-600">{error}</p>}
+                    <div className="mt-2 flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={posting || !body.trim()}
+                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                        >
+                            Comment
+                        </button>
+                    </div>
+                </form>
+            )}
         </aside>
     );
 }
@@ -180,6 +193,7 @@ interface ThreadProps {
     boardId: number;
     me: User;
     isOwner: boolean;
+    canComment: boolean;
     members: User[];
     replies: Map<number, Comment[]>;
     highlightId: number | null;
@@ -195,6 +209,7 @@ function Thread({
     boardId,
     me,
     isOwner,
+    canComment,
     members,
     replies,
     highlightId,
@@ -249,14 +264,16 @@ function Thread({
                 isOwner={isOwner}
                 members={members}
                 action={
-                    <button
-                        type="button"
-                        onClick={toggleResolved}
-                        title={resolved ? 'Reopen thread' : 'Resolve thread'}
-                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${resolved ? 'text-slate-500 hover:bg-slate-200' : 'text-emerald-700 hover:bg-emerald-50'}`}
-                    >
-                        {resolved ? 'Reopen' : '✓ Resolve'}
-                    </button>
+                    canComment && (
+                        <button
+                            type="button"
+                            onClick={toggleResolved}
+                            title={resolved ? 'Reopen thread' : 'Resolve thread'}
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${resolved ? 'text-slate-500 hover:bg-slate-200' : 'text-emerald-700 hover:bg-emerald-50'}`}
+                        >
+                            {resolved ? 'Reopen' : '✓ Resolve'}
+                        </button>
+                    )
                 }
             />
 
@@ -292,7 +309,7 @@ function Thread({
                 </p>
             )}
 
-            {replying ? (
+            {!canComment ? null : replying ? (
                 <div className="mt-2">
                     <MentionInput
                         value={reply}

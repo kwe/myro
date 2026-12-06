@@ -5,7 +5,7 @@ use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 
 use crate::events::{CommentDeleted, CommentPosted};
-use crate::models::{Board, Comment, Notification, NotificationKind, User};
+use crate::models::{Board, Comment, Notification, NotificationKind, Role, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -22,7 +22,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewComment>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Commenter).await?;
     rate_limit::attempt(&format!("comments:{}", user.id), Limit::per_minute(30)).await??;
 
     let parent = match input.parent_id {
@@ -64,6 +64,7 @@ pub async fn store(
 
     broadcast::event(CommentPosted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment,
     })
     .to_others()
@@ -77,7 +78,7 @@ pub async fn destroy(
     comment: Comment,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
     laravel::abort_unless(comment.user_id == user.id || board.is_owned_by(&user), 403)?;
 
     let comment_id = comment.id;
@@ -85,6 +86,7 @@ pub async fn destroy(
 
     broadcast::event(CommentDeleted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment_id,
     })
     .to_others()

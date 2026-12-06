@@ -1,19 +1,19 @@
 mod support;
 
 use app::events::{CommentPosted, CommentUpdated};
-use app::models::{Comment, Notification, NotificationKind, User};
+use app::models::{Comment, Notification, NotificationKind, Role, User};
 use laravel::broadcast;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use support::board_for;
+use support::{board_for, member_of};
 
 #[laravel::test]
 async fn members_can_reply_to_a_thread(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let teammate = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach(&teammate).await?;
+    board.add_member(&teammate, Role::Commenter).await?;
     let broadcasts = broadcast::fake();
 
     let thread = create!(Comment {
@@ -84,7 +84,7 @@ async fn mentioning_members_notifies_them(app: Application) -> laravel::Result<(
     let teammate = User::factory().create().await?;
     let stranger = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach(&teammate).await?;
+    board.add_member(&teammate, Role::Commenter).await?;
 
     app.post(format!("/boards/{}/comments", board.id))
         .acting_as(&owner)
@@ -113,7 +113,8 @@ async fn replies_notify_everyone_else_in_the_thread_once(app: Application) -> la
     let first = User::factory().create().await?;
     let second = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach([&first, &second]).await?;
+    board.add_member(&first, Role::Commenter).await?;
+    board.add_member(&second, Role::Commenter).await?;
 
     let thread = create!(Comment {
         board: &board,
@@ -153,7 +154,7 @@ async fn members_can_resolve_and_reopen_threads(app: Application) -> laravel::Re
     let owner = User::factory().create().await?;
     let teammate = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach(&teammate).await?;
+    board.add_member(&teammate, Role::Commenter).await?;
     let broadcasts = broadcast::fake();
 
     let thread = create!(Comment {
@@ -170,7 +171,8 @@ async fn members_can_resolve_and_reopen_threads(app: Application) -> laravel::Re
     assert!(resolved.resolved_at.is_some());
     assert_eq!(resolved.resolved_by_id, Some(teammate.id));
     broadcasts.assert_broadcasted_where::<CommentUpdated>(|event| {
-        event.payload["comment"]["resolved_by"]["name"] == teammate.name.as_str()
+        event.channels == [format!("presence-boards.{}.0", board.id)]
+            && event.payload["comment"]["resolved_by"]["name"] == teammate.name.as_str()
     });
 
     app.delete(&url).acting_as(&owner).await.assert_redirect();
@@ -178,6 +180,32 @@ async fn members_can_resolve_and_reopen_threads(app: Application) -> laravel::Re
     let reopened = Comment::find_or_fail(thread.id).await?;
     assert!(reopened.resolved_at.is_none());
     assert_eq!(reopened.resolved_by_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_cannot_reply_or_resolve(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let viewer = member_of(&board, Role::Viewer).await?;
+    let thread = create!(Comment {
+        board: &board,
+        user: &owner,
+        body: "Thread"
+    })
+    .await?;
+
+    app.post(format!("/boards/{}/comments", board.id))
+        .acting_as(&viewer)
+        .json(json!({ "parent_id": thread.id, "body": "me too" }))
+        .await
+        .assert_forbidden();
+
+    app.post(format!("/boards/{}/comments/{}/resolution", board.id, thread.id))
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
 
     Ok(())
 }
@@ -260,7 +288,8 @@ async fn mentions_match_whole_names_from_the_comment_text(app: Application) -> l
     })
     .await?;
     let board = board_for(&owner).await?;
-    board.members().attach([&ann, &anna]).await?;
+    board.add_member(&ann, Role::Commenter).await?;
+    board.add_member(&anna, Role::Commenter).await?;
 
     app.post(format!("/boards/{}/comments", board.id))
         .acting_as(&owner)

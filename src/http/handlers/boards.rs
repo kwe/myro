@@ -127,6 +127,7 @@ pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> lar
     let comments = board
         .comments()
         .with(Comment::user)
+        .with(Comment::resolved_by)
         .oldest(Comment::created_at)
         .get()
         .await?;

@@ -3,7 +3,8 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     board_elements, board_favorites, board_folders, board_invites, board_members, board_public_links, board_snapshots,
-    board_tags, boards, comments, folders, public_board_versions, public_boards, registrations, sessions, welcome,
+    board_tags, boards, comment_resolutions, comments, folders, notification_reads, notifications,
+    public_board_versions, public_boards, registrations, sessions, welcome,
 };
 
 pub fn routes(route: &mut Router) {
@@ -50,6 +51,21 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/boards/{board}/comments/{comment}", comments::destroy)
             .scope_bindings();
+        route
+            .post(
+                "/boards/{board}/comments/{comment}/resolution",
+                comment_resolutions::store,
+            )
+            .scope_bindings();
+        route
+            .delete(
+                "/boards/{board}/comments/{comment}/resolution",
+                comment_resolutions::destroy,
+            )
+            .scope_bindings();
+
+        route.patch("/notifications/{notification}", notifications::update);
+        route.post("/notifications/read", notification_reads::store);
 
         route.patch("/boards/{board}/members/{user}", board_members::update);
         route.delete("/boards/{board}/members/{user}", board_members::destroy);

@@ -4,9 +4,23 @@ export interface User {
     email?: string;
 }
 
+export interface NotificationItem {
+    id: number;
+    kind: 'mention' | 'reply';
+    read_at: string | null;
+    created_at: string;
+    board_id: number;
+    board_name: string;
+    comment_id: number;
+    excerpt: string;
+    actor_id: number;
+    actor_name: string;
+}
+
 export interface SharedProps {
     name: string;
     auth: { user: User | null };
+    notifications: { items: NotificationItem[]; unread: number };
     status?: string | null;
     [key: string]: unknown;
 }
@@ -102,10 +116,14 @@ export interface Comment {
     id: number;
     board_id: number;
     user_id: number;
+    parent_id: number | null;
     element_id: string | null;
     body: string;
+    resolved_at: string | null;
+    resolved_by_id: number | null;
     created_at: string;
     user?: User;
+    resolved_by?: User | null;
 }
 
 export type Role = 'viewer' | 'commenter' | 'editor';

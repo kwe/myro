@@ -30,3 +30,19 @@ pub struct MembershipChanged {
     pub user_id: u64,
     pub role: Option<Role>,
 }
+
+#[derive(Event)]
+#[event(broadcast(name = "CommentUpdated", presence = "boards.{board_id}.{channel_epoch}"))]
+pub struct CommentUpdated {
+    pub board_id: u64,
+    #[event(skip)]
+    pub channel_epoch: u64,
+    pub comment: Comment,
+}
+
+#[derive(Event)]
+#[event(broadcast(name = "NotificationCreated", private = "users.{user_id}"))]
+pub struct NotificationCreated {
+    pub user_id: u64,
+    pub notification_id: u64,
+}

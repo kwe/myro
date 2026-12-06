@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { Logo } from '../components/Logo';
+import { NotificationBell } from '../components/NotificationBell';
 import type { SharedProps } from '../types';
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -16,6 +17,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     </Link>
                     {auth.user && (
                         <div className="flex items-center gap-4 text-sm">
+                            <NotificationBell me={auth.user} />
                             <span className="text-slate-500">{auth.user.name}</span>
                             <button
                                 type="button"

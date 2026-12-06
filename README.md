@@ -70,9 +70,9 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 
 | Where | What |
 | --- | --- |
-| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment`, `Snapshot`, `User` |
-| `src/http/handlers/` | `boards`, `board_elements`, `board_snapshots`, `comments`, `board_invites`, `sessions`, `registrations` |
-| `src/events/mod.rs` | Comment broadcast events |
+| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment` (threads and replies), `Notification`, `Snapshot`, `User` |
+| `src/http/handlers/` | `boards`, `board_elements`, `board_snapshots`, `comments`, `comment_resolutions`, `notifications`, `notification_reads`, `board_invites`, `sessions`, `registrations` |
+| `src/events/mod.rs` | Comment and notification broadcast events |
 | `resources/js/components/board/Editor.tsx` | Canvas, tools, selection, connectors |
 | `resources/js/lib/useUndoHistory.ts` | Per-person undo and redo, snapshot restore |
 | `resources/js/components/board/HistoryPanel.tsx` | Version history panel |

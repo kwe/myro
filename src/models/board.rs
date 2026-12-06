@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{Comment, Snapshot, User};
+use crate::support::mentions;
 
 /// What a member may do on a board, from least to most; the board's owner is always an editor...
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
@@ -121,6 +122,36 @@ impl Board {
 
     pub fn channel(&self) -> String {
         format!("boards.{}.{}", self.id, self.channel_epoch)
+    }
+
+    /// The top-level comment on this board that starts the thread with the given id.
+    pub async fn thread(&self, comment_id: u64) -> laravel::Result<Option<Comment>> {
+        Comment::query()
+            .filter(Comment::id.eq(comment_id) & Comment::board_id.eq(self.id) & Comment::parent_id.is_null())
+            .first()
+            .await
+    }
+
+    /// The members, other than `except`, whose `@Name` appears in `body`.
+    pub async fn mentioned_member_ids(&self, body: &str, except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self.members().query().filter(User::id.ne(except.id)).get().await?;
+
+        Ok(mentions::mentioned_in(
+            body,
+            members.iter().map(|member| (member.id, member.name.as_str())),
+        ))
+    }
+
+    /// The ids in `user_ids` that belong to members of this board, leaving out `except`.
+    pub async fn member_ids_among(&self, user_ids: &[u64], except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self
+            .members()
+            .query()
+            .filter(User::id.is_in(user_ids) & User::id.ne(except.id))
+            .get()
+            .await?;
+
+        Ok(members.into_iter().map(|member| member.id).collect())
     }
 
     pub fn is_owned_by(&self, user: &User) -> bool {

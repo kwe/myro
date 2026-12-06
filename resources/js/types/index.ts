@@ -64,9 +64,35 @@ export interface Board {
     user_id: number;
     name: string;
     elements: Elements;
+    tags: string[];
     created_at: string;
     updated_at: string;
     user?: User;
+}
+
+export interface Membership {
+    role: Role;
+    folder_id: number | null;
+    favorited_at: string | null;
+}
+
+export type DashboardBoard = Omit<Board, 'elements'> & {
+    element_count: number;
+    matches: string[];
+    join: Membership;
+};
+
+export interface Folder {
+    id: number;
+    name: string;
+    boards_count: number;
+}
+
+export interface BoardFilters {
+    q: string;
+    folder: number | null;
+    tag: string | null;
+    favorites: boolean;
 }
 
 export interface Comment {

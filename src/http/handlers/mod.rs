@@ -1,9 +1,13 @@
 pub mod board_elements;
+pub mod board_favorites;
+pub mod board_folders;
 pub mod board_invites;
 pub mod board_members;
 pub mod board_public_links;
+pub mod board_tags;
 pub mod boards;
 pub mod comments;
+pub mod folders;
 pub mod public_board_versions;
 pub mod public_boards;
 pub mod registrations;

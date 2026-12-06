@@ -1,9 +1,10 @@
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Board, Membership};
+use crate::models::{Board, Folder, Membership};
 
 #[model]
 #[derive(Authenticatable)]
@@ -21,6 +22,26 @@ pub struct User {
 
     #[belongs_to_many]
     pub boards: BelongsToMany<Board, Membership>,
+    #[has_many]
+    pub folders: HasMany<Folder>,
+}
+
+impl User {
+    /// Every distinct tag across the boards this user belongs to...
+    pub async fn board_tags(&self) -> laravel::Result<Vec<String>> {
+        let id = self.id;
+
+        db::query!(
+            "SELECT DISTINCT tag
+             FROM board_user
+             JOIN boards ON boards.id = board_user.board_id
+             CROSS JOIN jsonb_array_elements_text(boards.tags) AS tag
+             WHERE board_user.user_id = {id}
+             ORDER BY tag"
+        )
+        .select_as::<String>()
+        .await
+    }
 }
 
 #[factory(User)]

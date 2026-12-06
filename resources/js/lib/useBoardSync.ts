@@ -334,17 +334,35 @@ function takeBatch(pending: Batch): Batch {
     return batch;
 }
 
-async function saveAll(boardId: number, batch: Batch): Promise<void> {
-    while (!isEmpty(batch)) {
-        const chunk = takeBatch(batch);
+let backgroundSaves = 0;
 
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                await sendJson('PATCH', `/boards/${boardId}/elements`, toPayload(chunk));
-                break;
-            } catch {
-                await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+function guardUnload(event: BeforeUnloadEvent) {
+    event.preventDefault();
+}
+
+/** Flush a board's changes after its editor has gone, keeping the tab from closing until every chunk is stored. */
+async function saveAll(boardId: number, batch: Batch): Promise<void> {
+    if (backgroundSaves++ === 0) {
+        window.addEventListener('beforeunload', guardUnload);
+    }
+
+    try {
+        while (!isEmpty(batch)) {
+            const payload = toPayload(takeBatch(batch));
+            const keepalive = JSON.stringify(payload).length < KEEPALIVE_BYTES;
+
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    await sendJson('PATCH', `/boards/${boardId}/elements`, payload, keepalive);
+                    break;
+                } catch {
+                    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+                }
             }
+        }
+    } finally {
+        if (--backgroundSaves === 0) {
+            window.removeEventListener('beforeunload', guardUnload);
         }
     }
 }

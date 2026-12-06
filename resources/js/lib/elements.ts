@@ -119,7 +119,12 @@ export function isBoardElement(value: unknown): value is BoardElement {
         : element.type === 'shape' && numbers('x', 'y', 'w', 'h');
 }
 
+/**
+ * Paint order: frames, then connectors, then shapes, each sorted by z. Anything sent to back
+ * (negative z) goes beneath all of them, so it can sit behind a frame or a connector.
+ */
 export function layered(elements: Elements): {
+    back: ShapeElement[];
     frames: ShapeElement[];
     connectors: ConnectorElement[];
     shapes: ShapeElement[];
@@ -127,11 +132,13 @@ export function layered(elements: Elements): {
     const all = Object.values(elements)
         .filter(isBoardElement)
         .sort((a, b) => a.z - b.z);
+    const front = all.filter((e) => e.type === 'connector' || e.z >= 0);
 
     return {
-        frames: all.filter((e): e is ShapeElement => e.type === 'shape' && e.kind === 'frame'),
-        connectors: all.filter((e): e is ConnectorElement => e.type === 'connector'),
-        shapes: all.filter((e): e is ShapeElement => e.type === 'shape' && e.kind !== 'frame'),
+        back: all.filter((e): e is ShapeElement => e.type === 'shape' && e.z < 0),
+        frames: front.filter((e): e is ShapeElement => e.type === 'shape' && e.kind === 'frame'),
+        connectors: front.filter((e): e is ConnectorElement => e.type === 'connector'),
+        shapes: front.filter((e): e is ShapeElement => e.type === 'shape' && e.kind !== 'frame'),
     };
 }
 

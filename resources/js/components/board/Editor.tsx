@@ -1081,6 +1081,29 @@ export function Editor({
     const cursorClass =
         tool === 'hand' || presenting ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
 
+    const frameView = (frame: ShapeElement) => (
+        <g key={frame.id}>
+            <ShapeView
+                shape={frame}
+                selected={selected.has(frame.id)}
+                editing={editingId === frame.id}
+                commentCount={commentCounts[frame.id] ?? 0}
+            />
+            <g data-id={frame.id} transform={`translate(${frame.x} ${frame.y})`} className="cursor-move">
+                <rect
+                    width={frame.w}
+                    height={frame.h}
+                    rx={10}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={14}
+                    pointerEvents="stroke"
+                />
+                <rect x={0} y={-28} width={Math.max(frame.w * 0.6, 80)} height={26} fill="transparent" />
+            </g>
+        </g>
+    );
+
     return (
         <div className="relative h-full w-full overflow-hidden bg-slate-50">
             <svg
@@ -1144,38 +1167,21 @@ export function Editor({
                 <rect width="100%" height="100%" fill="url(#grid)" data-export="skip" />
 
                 <g data-layer="content" transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`}>
-                    {layers.frames.map((frame) => (
-                        <g key={frame.id}>
+                    {layers.back.map((s) =>
+                        s.kind === 'frame' ? (
+                            frameView(s)
+                        ) : (
                             <ShapeView
-                                shape={frame}
-                                selected={selected.has(frame.id)}
-                                editing={editingId === frame.id}
-                                commentCount={commentCounts[frame.id] ?? 0}
+                                key={s.id}
+                                shape={s}
+                                selected={selected.has(s.id)}
+                                editing={editingId === s.id}
+                                commentCount={commentCounts[s.id] ?? 0}
                             />
-                            <g
-                                data-id={frame.id}
-                                transform={`translate(${frame.x} ${frame.y})`}
-                                className="cursor-move"
-                            >
-                                <rect
-                                    width={frame.w}
-                                    height={frame.h}
-                                    rx={10}
-                                    fill="none"
-                                    stroke="transparent"
-                                    strokeWidth={14}
-                                    pointerEvents="stroke"
-                                />
-                                <rect
-                                    x={0}
-                                    y={-28}
-                                    width={Math.max(frame.w * 0.6, 80)}
-                                    height={26}
-                                    fill="transparent"
-                                />
-                            </g>
-                        </g>
-                    ))}
+                        ),
+                    )}
+
+                    {layers.frames.map(frameView)}
 
                     {layers.connectors.map((c) => (
                         <ConnectorView

@@ -73,7 +73,15 @@ describe('fitRect', () => {
 
     it('stays within the zoom limits', () => {
         expect(fitRect({ x: 0, y: 0, w: 1, h: 1 }, 1000, 1000).zoom).toBe(4);
-        expect(fitRect({ x: 0, y: 0, w: 1e6, h: 1e6 }, 1000, 1000).zoom).toBe(0.1);
+        expect(fitRect({ x: 0, y: 0, w: 1e6, h: 1e6 }, 1000, 1000).zoom).toBe(0.01);
+    });
+
+    it('zooms out past the manual limit rather than crop a leader at minimum zoom', () => {
+        const leader = visibleRect({ x: 0, y: 0, zoom: 0.1 }, 1600, 900);
+        const follower = visibleRect(fitRect(leader, 800, 800), 800, 800);
+
+        expect(follower.w).toBeGreaterThanOrEqual(leader.w);
+        expect(follower.h).toBeGreaterThanOrEqual(leader.h);
     });
 });
 

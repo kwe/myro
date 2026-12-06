@@ -21,6 +21,8 @@ export interface Slide {
 }
 
 export const MIN_ZOOM = 0.1;
+/** Fitting someone else's view or a huge frame may zoom out further than the zoom controls go, or it would crop. */
+const MIN_FIT_ZOOM = 0.01;
 export const MAX_ZOOM = 4;
 
 /** The part of the board a viewport of `width` × `height` screen pixels shows. */
@@ -38,7 +40,7 @@ export function fitRect(rect: WorldRect, width: number, height: number, padding 
     const room = (size: number) => Math.max(1, size - padding * 2);
     const zoom = Math.min(
         maxZoom,
-        Math.max(MIN_ZOOM, Math.min(room(width) / Math.max(rect.w, 1), room(height) / Math.max(rect.h, 1))),
+        Math.max(MIN_FIT_ZOOM, Math.min(room(width) / Math.max(rect.w, 1), room(height) / Math.max(rect.h, 1))),
     );
 
     return {

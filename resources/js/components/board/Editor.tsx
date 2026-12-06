@@ -343,7 +343,8 @@ export function Editor({
         setViewport((vp) => {
             const rect = svgRef.current?.getBoundingClientRect();
             const point = anchor ?? { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 };
-            const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, vp.zoom * factor));
+            // A followed view can sit below MIN_ZOOM; zooming in from there shouldn't jump.
+            const zoom = Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, vp.zoom), vp.zoom * factor));
             const scale = zoom / vp.zoom;
 
             return { zoom, x: point.x - (point.x - vp.x) * scale, y: point.y - (point.y - vp.y) * scale };

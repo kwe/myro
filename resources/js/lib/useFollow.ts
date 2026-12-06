@@ -239,6 +239,23 @@ export function useFollow(boardId: number, me: User, members: User[]) {
             }
         };
 
+        // Tabs leave without presence noticing when the same user still has the board open elsewhere.
+        const onGone = (message: { from: string }) => {
+            const { [message.from]: _gone, ...rest } = followersRef.current;
+            followersRef.current = rest;
+            setFollowers(rest);
+
+            const current = leaderRef.current;
+
+            if (current?.client === message.from && !current.slide) {
+                // Keep following the person: whichever of their other tabs answers first takes over.
+                const next = { ...current, client: null };
+                leaderRef.current = next;
+                setLeader(next);
+                whisper('follow', { target: current.user.id });
+            }
+        };
+
         // Fires on every (re)subscribe: catch up on a presentation already running and re-announce who we follow.
         channel.here(() => {
             channel.whisper('view-request', { from: clientId });
@@ -252,12 +269,15 @@ export function useFollow(boardId: number, me: User, members: User[]) {
             .listenForWhisper('view', onView)
             .listenForWhisper('follow', onFollow)
             .listenForWhisper('present-end', onPresentEnd)
-            .listenForWhisper('view-request', onViewRequest);
+            .listenForWhisper('view-request', onViewRequest)
+            .listenForWhisper('view-gone', onGone);
 
         const goodbye = () => {
             if (slideRef.current) {
                 channel.whisper('present-end', { from: clientId });
             }
+
+            channel.whisper('view-gone', { from: clientId });
 
             if (leaderRef.current) {
                 channel.whisper('follow', { from: clientId, user: me.id, name: me.name, target: null });
@@ -274,7 +294,8 @@ export function useFollow(boardId: number, me: User, members: User[]) {
                 .stopListeningForWhisper('view', onView)
                 .stopListeningForWhisper('follow', onFollow)
                 .stopListeningForWhisper('present-end', onPresentEnd)
-                .stopListeningForWhisper('view-request', onViewRequest);
+                .stopListeningForWhisper('view-request', onViewRequest)
+                .stopListeningForWhisper('view-gone', onGone);
         };
     }, [channelName, clientId, me.id, me.name, sendView, whisper]);
 

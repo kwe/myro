@@ -75,7 +75,7 @@ jobs:
             - name: Lint and format
               run: npm run check
 
-            - name: Unit tests
+            - name: Test
               run: npm test
 
             - name: Build assets

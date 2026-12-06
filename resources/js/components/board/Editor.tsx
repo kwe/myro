@@ -16,18 +16,13 @@ import {
 } from '../../lib/elements';
 import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/geometry';
 import type { RemoteCursor } from '../../lib/useBoardSync';
+import { fitRect, MAX_ZOOM, MIN_ZOOM, visibleRect, type Viewport, type WorldRect } from '../../lib/viewing';
 import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../../types';
 import { icons } from './icons';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
 
 export type Tool = 'select' | 'hand' | 'connector' | ShapeKind;
-
-interface Viewport {
-    x: number;
-    y: number;
-    zoom: number;
-}
 
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
 
@@ -53,6 +48,14 @@ interface Props {
     selection: string[];
     onSelectionChange: (ids: string[]) => void;
     onComment: () => void;
+    /** A board area to show, e.g. the view of the person being followed or the current slide; animated over `duration` ms. */
+    view?: { rect: WorldRect; padding: number; duration: number } | null;
+    onViewChange?: (rect: WorldRect) => void;
+    /** The person moved the view themselves: panned, scrolled or zoomed. */
+    onNavigate?: () => void;
+    presenting?: boolean;
+    /** Dim everything outside this area, e.g. the frame being presented. */
+    spotlight?: WorldRect | null;
 }
 
 const GRID = 10;
@@ -98,10 +101,19 @@ export function Editor({
     selection,
     onSelectionChange,
     onComment,
+    view = null,
+    onViewChange,
+    onNavigate,
+    presenting = false,
+    spotlight = null,
 }: Props) {
     const svgRef = useRef<SVGSVGElement>(null);
     const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
     const viewportRef = useRef(viewport);
+    const [size, setSize] = useState({ width: 0, height: 0 });
+    const animation = useRef<number | undefined>(undefined);
+    const onNavigateRef = useRef(onNavigate);
+    const onViewChangeRef = useRef(onViewChange);
     const [tool, setTool] = useState<Tool>('select');
     const [editingId, setEditingId] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
@@ -113,6 +125,8 @@ export function Editor({
     const clipboard = useRef<BoardElement[]>([]);
 
     viewportRef.current = viewport;
+    onNavigateRef.current = onNavigate;
+    onViewChangeRef.current = onViewChange;
 
     const selected = useMemo(() => new Set(selection), [selection]);
     const layers = useMemo(() => layered(elements), [elements]);
@@ -253,11 +267,83 @@ export function Editor({
         });
     }, [elementsRef]);
 
+    const navigated = useCallback(() => {
+        cancelAnimationFrame(animation.current ?? 0);
+        onNavigateRef.current?.();
+    }, []);
+
+    const animateTo = useCallback((target: Viewport, duration: number) => {
+        cancelAnimationFrame(animation.current ?? 0);
+
+        const from = viewportRef.current;
+        const start = performance.now();
+
+        const step = (now: number) => {
+            const t = duration > 0 ? Math.min(1, (now - start) / duration) : 1;
+            const eased = 1 - (1 - t) ** 3;
+            const zoom = from.zoom * (target.zoom / from.zoom) ** eased;
+            // Interpolate the world point at the screen's center so the zoom doesn't swing sideways mid-flight.
+            const rect = svgRef.current?.getBoundingClientRect();
+            const cx = (rect?.width ?? 0) / 2;
+            const cy = (rect?.height ?? 0) / 2;
+            const fromCenter = { x: (cx - from.x) / from.zoom, y: (cy - from.y) / from.zoom };
+            const toCenter = { x: (cx - target.x) / target.zoom, y: (cy - target.y) / target.zoom };
+            const center = {
+                x: fromCenter.x + (toCenter.x - fromCenter.x) * eased,
+                y: fromCenter.y + (toCenter.y - fromCenter.y) * eased,
+            };
+
+            setViewport(t === 1 ? target : { zoom, x: cx - center.x * zoom, y: cy - center.y * zoom });
+
+            if (t < 1) {
+                animation.current = requestAnimationFrame(step);
+            }
+        };
+
+        animation.current = requestAnimationFrame(step);
+    }, []);
+
+    useEffect(() => {
+        const svg = svgRef.current;
+
+        if (!svg) {
+            return;
+        }
+
+        const observer = new ResizeObserver(([entry]) => {
+            setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+        });
+        observer.observe(svg);
+
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(animation.current ?? 0);
+        };
+    }, []);
+
+    const { x: viewX, y: viewY, w: viewW, h: viewH } = view?.rect ?? { x: 0, y: 0, w: 0, h: 0 };
+    const viewPadding = view?.padding ?? 0;
+    const viewDuration = view?.duration ?? 0;
+    const hasView = view !== null;
+
+    useEffect(() => {
+        if (hasView && size.width > 0) {
+            const rect = { x: viewX, y: viewY, w: viewW, h: viewH };
+            animateTo(fitRect(rect, size.width, size.height, viewPadding), viewDuration);
+        }
+    }, [hasView, viewX, viewY, viewW, viewH, viewPadding, viewDuration, size, animateTo]);
+
+    useEffect(() => {
+        if (size.width > 0) {
+            onViewChangeRef.current?.(visibleRect(viewport, size.width, size.height));
+        }
+    }, [viewport, size]);
+
     const zoomBy = useCallback((factor: number, anchor?: Point) => {
         setViewport((vp) => {
             const rect = svgRef.current?.getBoundingClientRect();
             const point = anchor ?? { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 };
-            const zoom = Math.min(4, Math.max(0.1, vp.zoom * factor));
+            const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, vp.zoom * factor));
             const scale = zoom / vp.zoom;
 
             return { zoom, x: point.x - (point.x - vp.x) * scale, y: point.y - (point.y - vp.y) * scale };
@@ -277,6 +363,7 @@ export function Editor({
 
         const onWheel = (event: WheelEvent) => {
             event.preventDefault();
+            navigated();
 
             if (event.ctrlKey || event.metaKey) {
                 const rect = svg.getBoundingClientRect();
@@ -289,13 +376,13 @@ export function Editor({
         svg.addEventListener('wheel', onWheel, { passive: false });
 
         return () => svg.removeEventListener('wheel', onWheel);
-    }, [zoomBy]);
+    }, [zoomBy, navigated]);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement;
 
-            if (editingId || target.closest('input, textarea, select, [contenteditable]')) {
+            if (presenting || editingId || target.closest('input, textarea, select, [contenteditable]')) {
                 return;
             }
 
@@ -465,7 +552,8 @@ export function Editor({
 
         svgRef.current?.setPointerCapture(event.pointerId);
 
-        if (event.button === 1 || tool === 'hand' || spaceDown.current) {
+        if (event.button === 1 || tool === 'hand' || spaceDown.current || presenting) {
+            navigated();
             interaction.current = {
                 type: 'pan',
                 start: { x: event.clientX, y: event.clientY },
@@ -706,6 +794,10 @@ export function Editor({
     }
 
     function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
+        if (presenting) {
+            return;
+        }
+
         // Pointer capture retargets the dblclick to the svg, so look up what is under the pointer instead...
         const hitId = document
             .elementsFromPoint(event.clientX, event.clientY)
@@ -756,7 +848,8 @@ export function Editor({
     const editing = editingId ? elements[editingId] : undefined;
     const single = selection.length === 1 ? elements[selection[0]] : undefined;
     const singleShape = isShape(single) ? single : undefined;
-    const cursorClass = tool === 'hand' ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
+    const cursorClass =
+        tool === 'hand' || presenting ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
 
     return (
         <div className="relative h-full w-full overflow-hidden bg-slate-50">
@@ -895,6 +988,16 @@ export function Editor({
                         />
                     )}
 
+                    {spotlight && (
+                        <path
+                            d={`M-100000 -100000H100000V100000H-100000Z M${spotlight.x} ${spotlight.y}v${spotlight.h}h${spotlight.w}v${-spotlight.h}Z`}
+                            fill="rgba(15,23,42,0.55)"
+                            fillRule="evenodd"
+                            pointerEvents="none"
+                            data-export="skip"
+                        />
+                    )}
+
                     {Object.values(cursors).map((cursor) => (
                         <g
                             key={cursor.client}
@@ -933,7 +1036,10 @@ export function Editor({
                 />
             )}
 
-            <div className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+            <div
+                className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                style={presenting ? { display: 'none' } : undefined}
+            >
                 {TOOLS.map(({ tool: t, label }) => (
                     <button
                         key={t}
@@ -947,7 +1053,7 @@ export function Editor({
                 ))}
             </div>
 
-            {selectedElements.length > 0 && !editingId && (
+            {selectedElements.length > 0 && !editingId && !presenting && (
                 <PropertiesBar
                     selection={selectedElements}
                     onChange={(updated) => commit(updated)}
@@ -958,7 +1064,10 @@ export function Editor({
                 />
             )}
 
-            <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg">
+            <div
+                className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg"
+                style={presenting ? { display: 'none' } : undefined}
+            >
                 <button type="button" title="Undo (⌘Z)" className="rounded-lg p-1.5 hover:bg-slate-100" onClick={undo}>
                     {icons.undo}
                 </button>
@@ -969,19 +1078,32 @@ export function Editor({
                 <button
                     type="button"
                     className="rounded-lg px-2 py-1 hover:bg-slate-100"
-                    onClick={() => zoomBy(1 / 1.2)}
+                    onClick={() => {
+                        navigated();
+                        zoomBy(1 / 1.2);
+                    }}
                 >
                     −
                 </button>
                 <button
                     type="button"
                     className="w-14 rounded-lg px-1 py-1 tabular-nums hover:bg-slate-100"
-                    onClick={fitToContent}
+                    onClick={() => {
+                        navigated();
+                        fitToContent();
+                    }}
                     title="Fit to content"
                 >
                     {Math.round(viewport.zoom * 100)}%
                 </button>
-                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={() => zoomBy(1.2)}>
+                <button
+                    type="button"
+                    className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                    onClick={() => {
+                        navigated();
+                        zoomBy(1.2);
+                    }}
+                >
                     +
                 </button>
                 <span className="mx-1 h-5 w-px bg-slate-200" />
@@ -990,7 +1112,7 @@ export function Editor({
                 </button>
             </div>
 
-            {Object.keys(elements).length === 0 && (
+            {Object.keys(elements).length === 0 && !presenting && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                     <div className="rounded-xl bg-white/80 px-6 py-4 text-center text-sm text-slate-500 shadow-sm">
                         Pick a shape on the left and click the canvas, or double-click anywhere to add a sticky note.

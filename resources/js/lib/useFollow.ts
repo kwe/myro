@@ -1,0 +1,287 @@
+import { echo } from '@laravel/echo-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import type { User } from '../types';
+import { newId } from './elements';
+import { isWorldRect, type WorldRect } from './viewing';
+
+export interface SlideInfo {
+    index: number;
+    total: number;
+    title: string;
+    rect: WorldRect;
+}
+
+export interface Leader {
+    user: User;
+    /** The tab being followed, once it has answered: a user can have the board open in more than one. */
+    client: string | null;
+    rect: WorldRect | null;
+    slide: SlideInfo | null;
+}
+
+export interface Presenter {
+    user: User;
+    client: string;
+    slide: SlideInfo;
+}
+
+interface ViewMessage {
+    from: string;
+    user: number;
+    name: string;
+    rect: WorldRect;
+    slide: SlideInfo | null;
+}
+
+interface FollowMessage {
+    from: string;
+    user: number;
+    name: string;
+    target: number | null;
+}
+
+interface Follower {
+    user: number;
+    name: string;
+}
+
+const SEND_EVERY = 80;
+
+/**
+ * Follow mode and presentation mode over the board's presence channel. Every tab can lead: it whispers its visible
+ * board area whenever someone follows it or while it presents, and followers fit that area into their own screen...
+ */
+export function useFollow(boardId: number, me: User, members: User[]) {
+    const [leader, setLeader] = useState<Leader | null>(null);
+    const [followers, setFollowers] = useState<Record<string, Follower>>({});
+    const [presenter, setPresenter] = useState<Presenter | null>(null);
+
+    const clientId = useRef(newId()).current;
+    const channelName = `boards.${boardId}`;
+    const leaderRef = useRef(leader);
+    const followersRef = useRef(followers);
+    const slideRef = useRef<SlideInfo | null>(null);
+    const rectRef = useRef<WorldRect | null>(null);
+    const lastSent = useRef(0);
+    const sendTimer = useRef<number | undefined>(undefined);
+    // Presentations someone stepped out of: they shouldn't pull that person back in on the next slide.
+    const dismissed = useRef(new Set<string>());
+
+    leaderRef.current = leader;
+    followersRef.current = followers;
+
+    const whisper = useCallback(
+        (event: string, data: Record<string, unknown>) => {
+            echo()
+                .join(channelName)
+                .whisper(event, { from: clientId, user: me.id, name: me.name, ...data });
+        },
+        [channelName, clientId, me.id, me.name],
+    );
+
+    const sendView = useCallback(() => {
+        window.clearTimeout(sendTimer.current);
+        sendTimer.current = undefined;
+
+        const rect = rectRef.current;
+        const audience = slideRef.current !== null || Object.keys(followersRef.current).length > 0;
+
+        if (rect && audience) {
+            lastSent.current = performance.now();
+            whisper('view', { rect, slide: slideRef.current });
+        }
+    }, [whisper]);
+
+    /** Called whenever this tab's view of the board changes; only whispered when someone is watching. */
+    const publishView = useCallback(
+        (rect: WorldRect) => {
+            rectRef.current = rect;
+
+            const wait = SEND_EVERY - (performance.now() - lastSent.current);
+
+            if (wait <= 0) {
+                sendView();
+            } else if (sendTimer.current === undefined) {
+                sendTimer.current = window.setTimeout(sendView, wait);
+            }
+        },
+        [sendView],
+    );
+
+    const follow = useCallback(
+        (user: User, client: string | null = null) => {
+            const next = { user, client, rect: null, slide: null };
+            dismissed.current.clear();
+            leaderRef.current = next;
+            setLeader(next);
+            whisper('follow', { target: user.id });
+        },
+        [whisper],
+    );
+
+    const unfollow = useCallback(() => {
+        const current = leaderRef.current;
+
+        if (!current) {
+            return;
+        }
+
+        if (current.slide && current.client) {
+            dismissed.current.add(current.client);
+        }
+
+        leaderRef.current = null;
+        setLeader(null);
+        whisper('follow', { target: null });
+    }, [whisper]);
+
+    /** Start, move through or (with null) end this tab's presentation. */
+    const present = useCallback(
+        (slide: SlideInfo | null) => {
+            const was = slideRef.current;
+            slideRef.current = slide;
+
+            if (slide) {
+                if (leaderRef.current) {
+                    leaderRef.current = null;
+                    setLeader(null);
+                    whisper('follow', { target: null });
+                }
+
+                sendView();
+            } else if (was) {
+                whisper('present-end', {});
+            }
+        },
+        [sendView, whisper],
+    );
+
+    useEffect(() => {
+        const channel = echo().join(channelName);
+
+        const onView = (message: ViewMessage) => {
+            if (message.from === clientId || !isWorldRect(message.rect) || typeof message.user !== 'number') {
+                return;
+            }
+
+            const slide = message.slide && isWorldRect(message.slide.rect) ? message.slide : null;
+            const user = { id: message.user, name: String(message.name ?? '') };
+
+            if (slide) {
+                setPresenter({ user, client: message.from, slide });
+            }
+
+            const current = leaderRef.current;
+            const following = current?.user.id === message.user && (current.client ?? message.from) === message.from;
+            const joins = slide && slideRef.current === null && !current?.slide && !dismissed.current.has(message.from);
+
+            if (!following && !joins) {
+                return;
+            }
+
+            if (!following) {
+                whisper('follow', { target: message.user });
+            }
+
+            const next = { user, client: message.from, rect: message.rect, slide };
+            leaderRef.current = next;
+            setLeader(next);
+        };
+
+        const onFollow = (message: FollowMessage) => {
+            if (message.from === clientId) {
+                return;
+            }
+
+            const { [message.from]: _previous, ...rest } = followersRef.current;
+            const next =
+                message.target === me.id
+                    ? { ...rest, [message.from]: { user: message.user, name: String(message.name ?? '') } }
+                    : rest;
+
+            followersRef.current = next;
+            setFollowers(next);
+
+            if (message.target === me.id) {
+                sendView();
+            }
+        };
+
+        const onPresentEnd = (message: { from: string }) => {
+            dismissed.current.delete(message.from);
+            setPresenter((current) => (current?.client === message.from ? null : current));
+
+            if (leaderRef.current?.client === message.from && leaderRef.current.slide) {
+                setLeader(null);
+            }
+        };
+
+        const onViewRequest = () => {
+            if (slideRef.current) {
+                sendView();
+            }
+        };
+
+        // Fires on every (re)subscribe: catch up on a presentation already running and re-announce who we follow.
+        channel.here(() => {
+            channel.whisper('view-request', { from: clientId });
+
+            if (leaderRef.current) {
+                whisper('follow', { target: leaderRef.current.user.id });
+            }
+        });
+
+        channel
+            .listenForWhisper('view', onView)
+            .listenForWhisper('follow', onFollow)
+            .listenForWhisper('present-end', onPresentEnd)
+            .listenForWhisper('view-request', onViewRequest);
+
+        const goodbye = () => {
+            if (slideRef.current) {
+                channel.whisper('present-end', { from: clientId });
+            }
+
+            if (leaderRef.current) {
+                channel.whisper('follow', { from: clientId, user: me.id, name: me.name, target: null });
+            }
+        };
+
+        window.addEventListener('pagehide', goodbye);
+
+        return () => {
+            window.removeEventListener('pagehide', goodbye);
+            window.clearTimeout(sendTimer.current);
+            goodbye();
+            channel
+                .stopListeningForWhisper('view', onView)
+                .stopListeningForWhisper('follow', onFollow)
+                .stopListeningForWhisper('present-end', onPresentEnd)
+                .stopListeningForWhisper('view-request', onViewRequest);
+        };
+    }, [channelName, clientId, me.id, me.name, sendView, whisper]);
+
+    // Presence only says a user has gone once their last tab closes; drop whatever we knew about them then.
+    useEffect(() => {
+        const here = new Set(members.map((member) => member.id));
+
+        if (members.length === 0) {
+            return;
+        }
+
+        setFollowers((all) => Object.fromEntries(Object.entries(all).filter(([, f]) => here.has(f.user))));
+        setPresenter((current) => (current && !here.has(current.user.id) ? null : current));
+        setLeader((current) => (current && !here.has(current.user.id) ? null : current));
+    }, [members]);
+
+    return {
+        leader,
+        presenter,
+        followers: Object.values(followers),
+        follow,
+        unfollow,
+        present,
+        publishView,
+    };
+}

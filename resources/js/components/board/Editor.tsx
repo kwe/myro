@@ -16,6 +16,18 @@ import {
 } from '../../lib/elements';
 import { exportBoard, type ExportFormat } from '../../lib/exporting';
 import { connectorPath, intersects, normalizeRect, type ConnectorPath, type Point } from '../../lib/geometry';
+import {
+    box,
+    canGroup,
+    canUngroup,
+    group,
+    regroupCopies,
+    scaled,
+    selectedGroup,
+    ungroup,
+    withGroups,
+    type Box,
+} from '../../lib/grouping';
 import { autoLayout, type LayoutDirection } from '../../lib/layout';
 import { PORTS, nearestPort, portPoint } from '../../lib/routing';
 import type { RemoteCursor } from '../../lib/useBoardSync';
@@ -37,6 +49,7 @@ type Interaction =
     | { type: 'pan'; start: Point; origin: Viewport }
     | { type: 'move'; start: Point; originals: ShapeElement[]; moved: boolean }
     | { type: 'resize'; handle: Handle; start: Point; original: ShapeElement }
+    | { type: 'resize-group'; handle: Handle; start: Point; originals: ShapeElement[]; from: Box }
     | { type: 'marquee'; start: Point; additive: boolean }
     | { type: 'connect'; from: string; fromPort: Port | null }
     | { type: 'reconnect'; connector: ConnectorElement; end: 'from' | 'to' };
@@ -156,6 +169,7 @@ export function Editor({
     const clipboard = useRef<BoardElement[]>([]);
     const [exportOpen, setExportOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
+    const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
     viewportRef.current = viewport;
     onNavigateRef.current = onNavigate;
@@ -168,6 +182,8 @@ export function Editor({
         [layers, elements],
     );
     const selectedElements = selection.map((id) => elements[id]).filter((e): e is BoardElement => Boolean(e));
+    const activeGroup = selectedGroup(elements, selection);
+    const groupBox = activeGroup ? box(selectedElements.filter(isShape)) : null;
 
     const toWorld = useCallback((clientX: number, clientY: number): Point => {
         const rect = svgRef.current?.getBoundingClientRect();
@@ -213,12 +229,30 @@ export function Editor({
             });
 
             if (copies.length > 0) {
-                commit(copies);
+                commit(regroupCopies(copies));
                 onSelectionChange(copies.map((c) => c.id));
             }
         },
         [commit, onSelectionChange],
     );
+
+    const groupSelection = useCallback(() => {
+        const grouped = group(elementsRef.current, selection);
+
+        if (grouped.length > 0) {
+            commit(grouped);
+            onSelectionChange(grouped.map((element) => element.id));
+        }
+    }, [commit, elementsRef, onSelectionChange, selection]);
+
+    const ungroupSelection = useCallback(() => {
+        const loose = ungroup(elementsRef.current, selection);
+
+        if (loose.length > 0) {
+            commit(loose);
+            onSelectionChange(loose.map((element) => element.id));
+        }
+    }, [commit, elementsRef, onSelectionChange, selection]);
 
     const fitTo = useCallback((box: { x: number; y: number; w: number; h: number } | null) => {
         const rect = svgRef.current?.getBoundingClientRect();
@@ -428,6 +462,16 @@ export function Editor({
                 return;
             }
 
+            if (mod && key === 'g') {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    ungroupSelection();
+                } else {
+                    groupSelection();
+                }
+                return;
+            }
+
             if (mod && key === 'c') {
                 clipboard.current = selectedElements;
                 return;
@@ -451,6 +495,7 @@ export function Editor({
             }
 
             if (event.key === 'Escape') {
+                setMenu(null);
                 onSelectionChange([]);
                 setTool('select');
                 return;
@@ -595,8 +640,14 @@ export function Editor({
     }
 
     function onPointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+        setMenu(null);
+
         if (editingId) {
             finishEditing();
+        }
+
+        if (event.button === 2) {
+            return;
         }
 
         const world = toWorld(event.clientX, event.clientY);
@@ -667,14 +718,29 @@ export function Editor({
             return;
         }
 
+        if (!readOnly && hit.handle && activeGroup && groupBox) {
+            interaction.current = {
+                type: 'resize-group',
+                handle: hit.handle,
+                start: world,
+                originals: selectedElements.filter(isShape),
+                from: groupBox,
+            };
+            return;
+        }
+
         if (hit.id && elementsRef.current[hit.id]) {
-            const id = hit.id;
+            // Alt-click picks one member out of a group, e.g. to restyle it.
+            const picked = event.altKey ? [hit.id] : withGroups(elementsRef.current, [hit.id]);
+            const isPicked = picked.every((id) => selected.has(id));
             let next = selection;
 
             if (event.shiftKey) {
-                next = selected.has(id) ? selection.filter((s) => s !== id) : [...selection, id];
-            } else if (!selected.has(id)) {
-                next = [id];
+                next = isPicked
+                    ? selection.filter((s) => !picked.includes(s))
+                    : [...new Set([...selection, ...picked])];
+            } else if (event.altKey || !isPicked) {
+                next = picked;
             }
 
             onSelectionChange(next);
@@ -767,6 +833,9 @@ export function Editor({
                     false,
                 );
                 break;
+            case 'resize-group':
+                change(resizedGroup(current, world), [], false);
+                break;
             case 'marquee':
                 setMarquee(normalizeRect(current.start, world));
                 break;
@@ -812,6 +881,16 @@ export function Editor({
             change([result]);
         }
 
+        if (current.type === 'resize-group') {
+            const result = resizedGroup(current, world);
+
+            record(
+                Object.fromEntries(current.originals.map((s) => [s.id, s])),
+                Object.fromEntries(result.map((s) => [s.id, s])),
+            );
+            change(result);
+        }
+
         if (current.type === 'marquee') {
             const rect = normalizeRect(current.start, world);
 
@@ -829,7 +908,8 @@ export function Editor({
                     )
                     .map((s) => s.id);
 
-                onSelectionChange(current.additive ? [...new Set([...selection, ...hits])] : hits);
+                const picked = withGroups(elementsRef.current, hits);
+                onSelectionChange(current.additive ? [...new Set([...selection, ...picked])] : picked);
             }
 
             setMarquee(null);
@@ -878,6 +958,31 @@ export function Editor({
 
             setConnectDraft(null);
         }
+    }
+
+    function onContextMenu(event: React.MouseEvent<SVGSVGElement>) {
+        event.preventDefault();
+
+        if (readOnly || presenting) {
+            return;
+        }
+
+        const hitId = document
+            .elementsFromPoint(event.clientX, event.clientY)
+            .map((node) => node.closest('[data-id]')?.getAttribute('data-id'))
+            .find((id) => id && elementsRef.current[id]);
+
+        if (!hitId) {
+            setMenu(null);
+            return;
+        }
+
+        if (!selected.has(hitId)) {
+            onSelectionChange(withGroups(elementsRef.current, [hitId]));
+        }
+
+        const rect = svgRef.current?.getBoundingClientRect();
+        setMenu({ x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
     }
 
     function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
@@ -985,6 +1090,7 @@ export function Editor({
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onDoubleClick={onDoubleClick}
+                onContextMenu={onContextMenu}
                 onDragOver={(event) => {
                     if (event.dataTransfer.types.includes(ICON_DRAG_TYPE)) {
                         event.preventDefault();
@@ -1096,6 +1202,10 @@ export function Editor({
 
                     {isConnector(single) && !editingId && !readOnly && !connectDraft && paths.get(single.id) && (
                         <ConnectorEnds path={paths.get(single.id)!} zoom={viewport.zoom} />
+                    )}
+
+                    {groupBox && !editingId && (
+                        <GroupOutline box={groupBox} zoom={viewport.zoom} resizable={!readOnly} />
                     )}
 
                     {singleShape && !editingId && !readOnly && (
@@ -1224,6 +1334,8 @@ export function Editor({
                     onDelete={deleteSelection}
                     onDuplicate={() => duplicate(selectedElements)}
                     onArrange={arrange}
+                    onGroup={canGroup(elements, selection) ? groupSelection : undefined}
+                    onUngroup={canUngroup(elements, selection) ? ungroupSelection : undefined}
                     onComment={() => onComment?.()}
                     canComment={Boolean(onComment) && selectedElements.length === 1}
                 />
@@ -1346,6 +1458,24 @@ export function Editor({
                 </div>
             </div>
 
+            {menu && !readOnly && !presenting && selection.length > 0 && (
+                <ContextMenu
+                    at={menu}
+                    onClose={() => setMenu(null)}
+                    items={[
+                        { label: 'Group', shortcut: '⌘G', run: groupSelection, enabled: canGroup(elements, selection) },
+                        {
+                            label: 'Ungroup',
+                            shortcut: '⇧⌘G',
+                            run: ungroupSelection,
+                            enabled: canUngroup(elements, selection),
+                        },
+                        { label: 'Duplicate', shortcut: '⌘D', run: () => duplicate(selectedElements), enabled: true },
+                        { label: 'Delete', shortcut: '⌫', run: deleteSelection, enabled: true },
+                    ]}
+                />
+            )}
+
             {importOpen && !readOnly && boardId !== undefined && (
                 <ImportDialog boardId={boardId} onImport={placeImported} onClose={() => setImportOpen(false)} />
             )}
@@ -1363,7 +1493,7 @@ export function Editor({
     );
 }
 
-function resized(original: ShapeElement, handle: Handle, dx: number, dy: number): ShapeElement {
+function resized<T extends Box>(original: T, handle: Handle, dx: number, dy: number): T {
     const min = 30;
     let { x, y, w, h } = original;
 
@@ -1383,6 +1513,95 @@ function resized(original: ShapeElement, handle: Handle, dx: number, dy: number)
     }
 
     return { ...original, x, y, w, h };
+}
+
+function resizedGroup(
+    current: { handle: Handle; start: Point; originals: ShapeElement[]; from: Box },
+    world: Point,
+): ShapeElement[] {
+    const to = resized(current.from, current.handle, world.x - current.start.x, world.y - current.start.y);
+
+    return scaled(current.originals, current.from, to);
+}
+
+function GroupOutline({ box: outline, zoom, resizable }: { box: Box; zoom: number; resizable: boolean }) {
+    const pad = 6 / zoom;
+    const size = 9 / zoom;
+    const corners: [Handle, number, number][] = [
+        ['nw', outline.x, outline.y],
+        ['ne', outline.x + outline.w, outline.y],
+        ['sw', outline.x, outline.y + outline.h],
+        ['se', outline.x + outline.w, outline.y + outline.h],
+    ];
+
+    return (
+        <g data-export="skip">
+            <rect
+                x={outline.x - pad}
+                y={outline.y - pad}
+                width={outline.w + pad * 2}
+                height={outline.h + pad * 2}
+                fill="none"
+                stroke="#6366f1"
+                strokeWidth={1}
+                strokeDasharray="5 4"
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+            />
+            {resizable &&
+                corners.map(([handle, x, y]) => (
+                    <rect
+                        key={handle}
+                        data-handle={handle}
+                        x={x - size / 2}
+                        y={y - size / 2}
+                        width={size}
+                        height={size}
+                        fill="#fff"
+                        stroke="#6366f1"
+                        strokeWidth={1.5}
+                        vectorEffect="non-scaling-stroke"
+                        className={handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}
+                    />
+                ))}
+        </g>
+    );
+}
+
+function ContextMenu({
+    at,
+    items,
+    onClose,
+}: {
+    at: { x: number; y: number };
+    items: { label: string; shortcut: string; run: () => void; enabled: boolean }[];
+    onClose: () => void;
+}) {
+    return (
+        <div
+            role="menu"
+            className="absolute z-20 w-48 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-700 shadow-lg"
+            style={{ left: at.x, top: at.y }}
+            onPointerDown={(event) => event.stopPropagation()}
+        >
+            {items.map((item) => (
+                <button
+                    key={item.label}
+                    type="button"
+                    role="menuitem"
+                    disabled={!item.enabled}
+                    onClick={() => {
+                        onClose();
+                        item.run();
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
+                >
+                    {item.label}
+                    <span className="text-xs text-slate-400">{item.shortcut}</span>
+                </button>
+            ))}
+        </div>
+    );
 }
 
 function markerColor(color: string): string {

@@ -55,6 +55,15 @@ export function nextZ(): number {
     return Date.now() + zCounter;
 }
 
+/** A fresh z for copies, ordered like the originals and kept in the back layer if they were in it. */
+export function copiedZ<T extends BoardElement>(elements: T[]): Map<string, number> {
+    return new Map(
+        [...elements]
+            .sort((a, b) => Math.abs(a.z) - Math.abs(b.z))
+            .map((element) => [element.id, element.z < 0 ? -nextZ() : nextZ()]),
+    );
+}
+
 export function shape(kind: ShapeKind, x: number, y: number, overrides: Partial<ShapeElement> = {}): ShapeElement {
     const [w, h] = DEFAULT_SIZES[kind];
 

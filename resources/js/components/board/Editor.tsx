@@ -7,6 +7,7 @@ import {
     bounds,
     connector as newConnector,
     connectorsTouching,
+    copiedZ,
     isConnector,
     isShape,
     layered,
@@ -213,18 +214,19 @@ export function Editor({
         (source: BoardElement[], offset = 20) => {
             const idMap = new Map<string, string>();
             const copies: BoardElement[] = [];
+            const zs = copiedZ(source);
 
             source.filter(isShape).forEach((s) => {
                 const id = newId();
                 idMap.set(s.id, id);
-                copies.push({ ...s, id, x: s.x + offset, y: s.y + offset, z: nextZ() });
+                copies.push({ ...s, id, x: s.x + offset, y: s.y + offset, z: zs.get(s.id)! });
             });
             source.filter(isConnector).forEach((c) => {
                 const from = idMap.get(c.from);
                 const to = idMap.get(c.to);
 
                 if (from && to) {
-                    copies.push({ ...c, id: newId(), from, to, z: nextZ() });
+                    copies.push({ ...c, id: newId(), from, to, z: zs.get(c.id)! });
                 }
             });
 

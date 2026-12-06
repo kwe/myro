@@ -372,7 +372,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                         />
                     </SlideOver>
 
-                    {historyOpen && !presenting && (
+                    <SlideOver open={historyOpen && !presenting} unmountWhenClosed>
                         <HistoryPanel
                             boardId={board.id}
                             me={me}
@@ -385,7 +385,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             }}
                             onClose={() => setHistoryOpen(false)}
                         />
-                    )}
+                    </SlideOver>
                 </div>
             </div>
 

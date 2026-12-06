@@ -54,6 +54,8 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
     const outbox = useRef<Batch>(emptyBatch());
     const pending = useRef<Batch>(emptyBatch());
     const inFlight = useRef<Batch | null>(null);
+    const request = useRef<Promise<void> | null>(null);
+    const disposed = useRef(false);
     const saveTimer = useRef<number | undefined>(undefined);
     const whisperTimer = useRef<number | undefined>(undefined);
     const lastCursor = useRef(0);
@@ -110,9 +112,19 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         inFlight.current = batch;
         setStatus('saving');
 
+        const sent = sendJson('PATCH', `/boards/${boardId}/elements`, toPayload(batch));
+        request.current = sent.then(
+            () => undefined,
+            () => undefined,
+        );
+
         try {
-            await sendJson('PATCH', `/boards/${boardId}/elements`, toPayload(batch));
+            await sent;
             inFlight.current = null;
+
+            if (disposed.current) {
+                return;
+            }
 
             if (isEmpty(pending.current)) {
                 setStatus('saved');
@@ -123,8 +135,11 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         } catch {
             inFlight.current = null;
             requeue(pending.current, batch);
-            setStatus('error');
-            saveTimer.current = window.setTimeout(() => void save(), 3000);
+
+            if (!disposed.current) {
+                setStatus('error');
+                saveTimer.current = window.setTimeout(() => void save(), 3000);
+            }
         }
     }, [boardId]);
 
@@ -270,7 +285,7 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             return inFlight.current ? requeue(batch, inFlight.current) : batch;
         };
 
-        // A closing tab can only send one small keepalive request, so warn instead when the changes don't fit...
+        // A closing tab can only send one small keepalive request, and it must not race a save already in flight, so warn otherwise...
         const onBeforeUnload = (event: BeforeUnloadEvent) => {
             const batch = unsaved();
 
@@ -280,7 +295,7 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
 
             const body = toPayload(batch);
 
-            if (batch.deletes.size <= MAX_DELETES && JSON.stringify(body).length < KEEPALIVE_BYTES) {
+            if (!inFlight.current && batch.deletes.size <= MAX_DELETES && fitsKeepalive(body)) {
                 void sendJson('PATCH', `/boards/${boardId}/elements`, body, true).catch(() => {});
             } else {
                 event.preventDefault();
@@ -293,9 +308,9 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             window.removeEventListener('beforeunload', onBeforeUnload);
             window.clearTimeout(saveTimer.current);
 
-            // Navigating within the app keeps the page alive, so finish saving with ordinary, ordered requests...
-            void saveAll(boardId, unsaved());
-            pending.current = emptyBatch();
+            // Navigating within the app keeps the page alive: hand the queue over and keep saving it in order after any request in flight...
+            disposed.current = true;
+            void saveAll(boardId, pending.current, request.current);
         };
     }, [boardId]);
 
@@ -340,24 +355,27 @@ function guardUnload(event: BeforeUnloadEvent) {
     event.preventDefault();
 }
 
-/** Flush a board's changes after its editor has gone, keeping the tab from closing until every chunk is stored. */
-async function saveAll(boardId: number, batch: Batch): Promise<void> {
+/** Flush a board's changes after its editor has gone, keeping the tab from closing until every chunk is stored... */
+async function saveAll(boardId: number, queue: Batch, inFlight: Promise<void> | null): Promise<void> {
     if (backgroundSaves++ === 0) {
         window.addEventListener('beforeunload', guardUnload);
     }
 
     try {
-        while (!isEmpty(batch)) {
-            const payload = toPayload(takeBatch(batch));
-            const keepalive = JSON.stringify(payload).length < KEEPALIVE_BYTES;
+        // A failed in-flight request puts its batch back into `queue`, so wait for it before sending anything newer.
+        await inFlight;
 
-            for (let attempt = 0; attempt < 3; attempt++) {
-                try {
-                    await sendJson('PATCH', `/boards/${boardId}/elements`, payload, keepalive);
-                    break;
-                } catch {
-                    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-                }
+        for (let attempt = 0; !isEmpty(queue);) {
+            const chunk = takeBatch(queue);
+            const payload = toPayload(chunk);
+
+            try {
+                await sendJson('PATCH', `/boards/${boardId}/elements`, payload, fitsKeepalive(payload));
+                attempt = 0;
+            } catch {
+                requeue(queue, chunk);
+                attempt++;
+                await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * attempt, 10_000)));
             }
         }
     } finally {
@@ -365,6 +383,10 @@ async function saveAll(boardId: number, batch: Batch): Promise<void> {
             window.removeEventListener('beforeunload', guardUnload);
         }
     }
+}
+
+function fitsKeepalive(payload: unknown): boolean {
+    return new TextEncoder().encode(JSON.stringify(payload)).length < KEEPALIVE_BYTES;
 }
 
 /** Put an older batch's operations back into `target`, skipping any element `target` already has a newer change for... */

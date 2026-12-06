@@ -156,8 +156,26 @@ async fn malformed_elements_are_rejected(app: Application) -> laravel::Result<()
         .await
         .assert_invalid(&["elements.a"]);
 
+    for (w, h) in [(0, 150), (170, -5)] {
+        let mut shape = sticky("s", "flat");
+        shape["w"] = json!(w);
+        shape["h"] = json!(h);
+
+        app.patch(&url)
+            .acting_as(&user)
+            .json(json!({ "upserts": { "s": shape } }))
+            .await
+            .assert_invalid(&["upserts.s"]);
+        app.post("/boards")
+            .acting_as(&user)
+            .json(json!({ "name": "Flat", "elements": { "s": shape } }))
+            .await
+            .assert_invalid(&["elements.s"]);
+    }
+
     let board = Board::find_or_fail(board.id).await?;
     assert!(board.elements.get("bad").is_none());
+    assert!(board.elements.get("s").is_none());
 
     Ok(())
 }

@@ -72,11 +72,9 @@ impl Board {
         Ok(role)
     }
 
-    pub async fn authorize_member(&self, user: &User) -> laravel::Result<()> {
-        self.authorize(user, Role::Viewer).await.map(|_| ())
-    }
-
-    pub fn authorize_owner(&self, user: &User) -> laravel::Result<()> {
+    /// Owner-only actions: non-members still get a 404, other members a 403...
+    pub async fn authorize_owner(&self, user: &User) -> laravel::Result<()> {
+        self.authorize(user, Role::Viewer).await?;
         laravel::abort_unless(self.is_owned_by(user), 403)
     }
 

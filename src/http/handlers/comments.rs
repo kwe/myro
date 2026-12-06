@@ -45,7 +45,7 @@ pub async fn destroy(
     comment: Comment,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
     laravel::abort_unless(comment.user_id == user.id || board.is_owned_by(&user), 403)?;
 
     let comment_id = comment.id;

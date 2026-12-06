@@ -305,6 +305,19 @@ export function useBoardSync(
                     },
                 });
             })
+            .error(() => {
+                // Refused, most likely because the board moved channel while we were away: find out where it went, or that we were removed...
+                void fetch(`/boards/${boardId}/elements`, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                }).then((response) => {
+                    if (response.status === 404) {
+                        router.visit('/boards');
+                    } else if (response.ok) {
+                        router.reload({ only: ['members', 'role', 'channel'] });
+                    }
+                });
+            })
             .joining((member: PresenceMember) => {
                 if (member.role) {
                     roles.current[String(member.id)] = member.role;
@@ -377,7 +390,7 @@ export function useBoardSync(
             channelRef.current = null;
             echo().leave(name);
         };
-    }, [access.channel, clientId, me.id, apply, reconcile]);
+    }, [access.channel, boardId, clientId, me.id, apply, reconcile]);
 
     useEffect(() => {
         disposed.current = false;

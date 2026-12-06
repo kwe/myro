@@ -19,7 +19,7 @@ pub struct ElementChanges {
 }
 
 pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
 
     Ok(Json(json!({ "elements": board.elements })))
 }

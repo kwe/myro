@@ -90,6 +90,15 @@ export function ShareDialog({ boardId, me, members, sharing, onClose }: Props) {
                             hint="People who open it sign in and join the board."
                             url={sharing.invite_url}
                         >
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    router.post(`/boards/${boardId}/invite`, {}, { ...visitOptions, only: ['sharing'] })
+                                }
+                                className="text-xs text-slate-500 hover:text-slate-700"
+                            >
+                                New link
+                            </button>
                             <RoleSelect
                                 label="Invite role"
                                 value={sharing.invite_role}

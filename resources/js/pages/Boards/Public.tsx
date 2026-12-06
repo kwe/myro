@@ -16,27 +16,57 @@ interface Props {
 
 const REFRESH_MS = 15_000;
 
-/** A signed-out, read-only view of a board shared with a public link; it picks up edits by reloading every so often... */
+/** A signed-out, read-only view of a board shared with a public link; it checks for edits every so often and reloads only when there are some... */
 export default function Public({ board }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const elementsRef = useRef<Elements>(board.elements);
     const [selection, setSelection] = useState<string[]>([]);
+    const [gone, setGone] = useState(false);
+    const version = useRef(board.updated_at);
 
     elementsRef.current = board.elements;
 
     useEffect(() => {
-        const timer = window.setInterval(() => {
-            if (document.visibilityState === 'visible') {
+        const check = async () => {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+
+            const response = await fetch(`${window.location.pathname}/version`, {
+                headers: { Accept: 'application/json' },
+            });
+
+            if (response.status === 404) {
+                window.clearInterval(timer);
+                setGone(true);
+                return;
+            }
+
+            const { updated_at } = (await response.json()) as { updated_at: string };
+
+            if (response.ok && updated_at !== version.current) {
+                version.current = updated_at;
                 router.reload({ only: ['board'] });
             }
-        }, REFRESH_MS);
+        };
+
+        const timer = window.setInterval(() => void check().catch(() => {}), REFRESH_MS);
 
         return () => window.clearInterval(timer);
     }, []);
 
     return (
         <>
-            <Head title={board.name} />
+            <Head title={board.name}>
+                <meta name="robots" content="noindex" />
+                <meta name="referrer" content="no-referrer" />
+            </Head>
+
+            {gone && (
+                <div className="fixed inset-x-0 top-14 z-50 bg-amber-50 px-4 py-2 text-center text-sm text-amber-800">
+                    This link is no longer available. The owner turned it off or replaced it.
+                </div>
+            )}
 
             <div className="flex h-screen flex-col bg-white text-slate-800">
                 <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 px-4">

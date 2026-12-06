@@ -125,8 +125,7 @@ pub async fn update(
 }
 
 pub async fn destroy(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
-    board.authorize_owner(&user)?;
+    board.authorize_owner(&user).await?;
 
     board.delete().await?;
 

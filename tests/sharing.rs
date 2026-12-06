@@ -358,3 +358,102 @@ async fn removing_a_member_moves_the_board_to_a_new_realtime_channel(app: Applic
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_removed_member_cannot_rejoin_with_the_old_invite_link(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let member = member_of(&board, Role::Editor).await?;
+
+    app.delete(format!("/boards/{}/members/{}", board.id, member.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    app.get(format!("/invites/{}", board.share_token))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+    assert!(!board.has_member(&member).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_demoted_member_cannot_leave_and_rejoin_as_an_editor(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let member = member_of(&board, Role::Editor).await?;
+
+    app.patch(format!("/boards/{}/members/{}", board.id, member.id))
+        .acting_as(&owner)
+        .json(json!({ "role": "viewer" }))
+        .await
+        .assert_redirect();
+    app.delete(format!("/boards/{}/members/{}", board.id, member.id))
+        .acting_as(&member)
+        .await
+        .assert_redirect_to("/boards");
+
+    app.get(format!("/invites/{}", board.share_token))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+    assert_eq!(board.role_of(&member).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_can_reset_the_invite_link(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let guest = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let editor = member_of(&board, Role::Editor).await?;
+
+    app.post(format!("/boards/{}/invite", board.id))
+        .acting_as(&editor)
+        .await
+        .assert_forbidden();
+    app.post(format!("/boards/{}/invite", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    app.get(format!("/invites/{}", board.share_token))
+        .acting_as(&guest)
+        .await
+        .assert_not_found();
+
+    let token = Board::find_or_fail(board.id).await?.share_token;
+    app.get(format!("/invites/{token}"))
+        .acting_as(&guest)
+        .await
+        .assert_redirect_to(format!("/boards/{}", board.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn public_viewers_can_check_for_changes_cheaply(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+
+    app.get("/public/not-a-token/version").await.assert_not_found();
+
+    app.post(format!("/boards/{}/public-link", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    let token = Board::find_or_fail(board.id)
+        .await?
+        .public_token
+        .expect("public link is on");
+
+    app.get(format!("/public/{token}/version"))
+        .await
+        .assert_ok()
+        .assert_json_matches(|json| json.has("updated_at"));
+
+    Ok(())
+}

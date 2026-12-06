@@ -1,5 +1,6 @@
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::str;
 
 use crate::http::handlers::{board_members, boards};
 use crate::models::{Board, Role, User};
@@ -28,13 +29,24 @@ pub async fn show(
     Ok(redirect!(boards::show, &board))
 }
 
+/// Replaces the invite link so the old one stops working...
+pub async fn store(mut board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    board.authorize_owner(&user).await?;
+
+    update!(board {
+        share_token: str::random(40)
+    })
+    .await?;
+
+    Ok(Redirect::back())
+}
+
 pub async fn update(
     mut board: Board,
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<InviteRole>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
-    board.authorize_owner(&user)?;
+    board.authorize_owner(&user).await?;
 
     update!(board { ..input }).await?;
 

@@ -14,25 +14,22 @@ import {
     nextZ,
     shape as newShape,
 } from '../../lib/elements';
+import { exportBoard, type ExportFormat } from '../../lib/exporting';
 import { connectorPath, intersects, normalizeRect, type ConnectorPath, type Point } from '../../lib/geometry';
 import { autoLayout, type LayoutDirection } from '../../lib/layout';
 import { PORTS, nearestPort, portPoint } from '../../lib/routing';
 import type { RemoteCursor } from '../../lib/useBoardSync';
 import type { UndoHistory } from '../../lib/useUndoHistory';
+import { fitRect, MAX_ZOOM, MIN_ZOOM, visibleRect, type Viewport, type WorldRect } from '../../lib/viewing';
 import type { BoardElement, ConnectorElement, Elements, Port, ShapeElement, ShapeKind } from '../../types';
 import { iconShape } from '../../lib/shapeLibraries';
 import { icons } from './icons';
 import { ICON_DRAG_TYPE, LibraryPanel } from './LibraryPanel';
+import { ImportDialog } from './ImportDialog';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
 
 export type Tool = 'select' | 'hand' | 'connector' | Exclude<ShapeKind, 'icon'>;
-
-interface Viewport {
-    x: number;
-    y: number;
-    zoom: number;
-}
 
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
 
@@ -58,6 +55,9 @@ interface ConnectDraft {
 const PORT_REACH = 24;
 
 interface Props {
+    /** Needed to import; left out on read-only pages that can't. */
+    boardId?: number;
+    boardName: string;
     elements: Elements;
     elementsRef: { current: Elements };
     change: (upserts: BoardElement[], deletes?: string[], persist?: boolean) => void;
@@ -69,6 +69,14 @@ interface Props {
     onSelectionChange: (ids: string[]) => void;
     onComment?: () => void;
     readOnly?: boolean;
+    /** A board area to show, e.g. the view of the person being followed or the current slide; animated over `duration` ms. */
+    view?: { rect: WorldRect; padding: number; duration: number } | null;
+    onViewChange?: (rect: WorldRect) => void;
+    /** The person moved the view themselves: panned, scrolled or zoomed. */
+    onNavigate?: () => void;
+    presenting?: boolean;
+    /** Dim everything outside this area, e.g. the frame being presented. */
+    spotlight?: WorldRect | null;
 }
 
 const GRID = 10;
@@ -91,6 +99,12 @@ const TOOLS: { tool: Tool; label: string; key: string }[] = [
     { tool: 'connector', label: 'Connector (C)', key: 'c' },
 ];
 
+const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
+    { format: 'png', label: 'PNG image' },
+    { format: 'svg', label: 'SVG vector' },
+    { format: 'pdf', label: 'PDF document' },
+];
+
 const MARKER_COLORS = [
     '#1f2937',
     '#4b5563',
@@ -105,6 +119,8 @@ const MARKER_COLORS = [
 ];
 
 export function Editor({
+    boardId,
+    boardName,
     elements,
     elementsRef,
     change,
@@ -116,10 +132,19 @@ export function Editor({
     onSelectionChange,
     onComment,
     readOnly = false,
+    view = null,
+    onViewChange,
+    onNavigate,
+    presenting = false,
+    spotlight = null,
 }: Props) {
     const svgRef = useRef<SVGSVGElement>(null);
     const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
     const viewportRef = useRef(viewport);
+    const [size, setSize] = useState({ width: 0, height: 0 });
+    const animation = useRef<number | undefined>(undefined);
+    const onNavigateRef = useRef(onNavigate);
+    const onViewChangeRef = useRef(onViewChange);
     const [tool, setTool] = useState<Tool>('select');
     const [libraryOpen, setLibraryOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -129,8 +154,12 @@ export function Editor({
     const interaction = useRef<Interaction | null>(null);
     const spaceDown = useRef(false);
     const clipboard = useRef<BoardElement[]>([]);
+    const [exportOpen, setExportOpen] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
 
     viewportRef.current = viewport;
+    onNavigateRef.current = onNavigate;
+    onViewChangeRef.current = onViewChange;
 
     const selected = useMemo(() => new Set(selection), [selection]);
     const layers = useMemo(() => layered(elements), [elements]);
@@ -191,8 +220,7 @@ export function Editor({
         [commit, onSelectionChange],
     );
 
-    const fitToContent = useCallback(() => {
-        const box = bounds(Object.values(elementsRef.current).filter(isShape));
+    const fitTo = useCallback((box: { x: number; y: number; w: number; h: number } | null) => {
         const rect = svgRef.current?.getBoundingClientRect();
 
         if (!box || !rect) {
@@ -211,7 +239,84 @@ export function Editor({
             x: rect.width / 2 - (box.x + box.w / 2) * zoom,
             y: rect.height / 2 - (box.y + box.h / 2) * zoom,
         });
-    }, [elementsRef]);
+    }, []);
+
+    const fitToContent = useCallback(
+        () => fitTo(bounds(Object.values(elementsRef.current).filter(isShape))),
+        [elementsRef, fitTo],
+    );
+
+    const navigated = useCallback(() => {
+        cancelAnimationFrame(animation.current ?? 0);
+        onNavigateRef.current?.();
+    }, []);
+
+    const animateTo = useCallback((target: Viewport, duration: number) => {
+        cancelAnimationFrame(animation.current ?? 0);
+
+        const from = viewportRef.current;
+        const start = performance.now();
+
+        const step = (now: number) => {
+            const t = duration > 0 ? Math.min(1, (now - start) / duration) : 1;
+            const eased = 1 - (1 - t) ** 3;
+            const zoom = from.zoom * (target.zoom / from.zoom) ** eased;
+            // Interpolate the world point at the screen's center so the zoom doesn't swing sideways mid-flight.
+            const rect = svgRef.current?.getBoundingClientRect();
+            const cx = (rect?.width ?? 0) / 2;
+            const cy = (rect?.height ?? 0) / 2;
+            const fromCenter = { x: (cx - from.x) / from.zoom, y: (cy - from.y) / from.zoom };
+            const toCenter = { x: (cx - target.x) / target.zoom, y: (cy - target.y) / target.zoom };
+            const center = {
+                x: fromCenter.x + (toCenter.x - fromCenter.x) * eased,
+                y: fromCenter.y + (toCenter.y - fromCenter.y) * eased,
+            };
+
+            setViewport(t === 1 ? target : { zoom, x: cx - center.x * zoom, y: cy - center.y * zoom });
+
+            if (t < 1) {
+                animation.current = requestAnimationFrame(step);
+            }
+        };
+
+        animation.current = requestAnimationFrame(step);
+    }, []);
+
+    useEffect(() => {
+        const svg = svgRef.current;
+
+        if (!svg) {
+            return;
+        }
+
+        const observer = new ResizeObserver(([entry]) => {
+            setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+        });
+        observer.observe(svg);
+
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(animation.current ?? 0);
+        };
+    }, []);
+
+    const { x: viewX, y: viewY, w: viewW, h: viewH } = view?.rect ?? { x: 0, y: 0, w: 0, h: 0 };
+    const viewPadding = view?.padding ?? 0;
+    const viewDuration = view?.duration ?? 0;
+    const hasView = view !== null;
+
+    useEffect(() => {
+        if (hasView && size.width > 0) {
+            const rect = { x: viewX, y: viewY, w: viewW, h: viewH };
+            animateTo(fitRect(rect, size.width, size.height, viewPadding), viewDuration);
+        }
+    }, [hasView, viewX, viewY, viewW, viewH, viewPadding, viewDuration, size, animateTo]);
+
+    useEffect(() => {
+        if (size.width > 0) {
+            onViewChangeRef.current?.(visibleRect(viewport, size.width, size.height));
+        }
+    }, [viewport, size]);
 
     /** Tidies the selected shapes, or the whole board when nothing is selected. */
     const arrange = useCallback(
@@ -235,7 +340,8 @@ export function Editor({
         setViewport((vp) => {
             const rect = svgRef.current?.getBoundingClientRect();
             const point = anchor ?? { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 };
-            const zoom = Math.min(4, Math.max(0.1, vp.zoom * factor));
+            // A followed view can sit below MIN_ZOOM; zooming in from there shouldn't jump.
+            const zoom = Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, vp.zoom), vp.zoom * factor));
             const scale = zoom / vp.zoom;
 
             return { zoom, x: point.x - (point.x - vp.x) * scale, y: point.y - (point.y - vp.y) * scale };
@@ -255,6 +361,7 @@ export function Editor({
 
         const onWheel = (event: WheelEvent) => {
             event.preventDefault();
+            navigated();
 
             if (event.ctrlKey || event.metaKey) {
                 const rect = svg.getBoundingClientRect();
@@ -267,13 +374,17 @@ export function Editor({
         svg.addEventListener('wheel', onWheel, { passive: false });
 
         return () => svg.removeEventListener('wheel', onWheel);
-    }, [zoomBy]);
+    }, [zoomBy, navigated]);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement;
 
-            if (editingId || target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
+            if (
+                presenting ||
+                editingId ||
+                target.closest('input, textarea, select, [contenteditable], [role="dialog"]')
+            ) {
                 return;
             }
 
@@ -493,7 +604,8 @@ export function Editor({
 
         svgRef.current?.setPointerCapture(event.pointerId);
 
-        if (event.button === 1 || tool === 'hand' || spaceDown.current) {
+        if (event.button === 1 || tool === 'hand' || spaceDown.current || presenting) {
+            navigated();
             interaction.current = {
                 type: 'pan',
                 start: { x: event.clientX, y: event.clientY },
@@ -769,7 +881,7 @@ export function Editor({
     }
 
     function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
-        if (readOnly) {
+        if (presenting || readOnly) {
             return;
         }
 
@@ -817,34 +929,52 @@ export function Editor({
         }
     }
 
-    function exportSvg() {
-        const svg = svgRef.current;
+    async function exportAs(format: ExportFormat) {
         const box = bounds(Object.values(elementsRef.current).filter(isShape));
+        setExportOpen(false);
 
-        if (!svg || !box) {
+        if (svgRef.current && box) {
+            await exportBoard(svgRef.current, box, format, boardName);
+        }
+    }
+
+    /** Adds an imported diagram beside what's already on the board, with fresh IDs, as one undoable change. */
+    function placeImported(imported: Elements) {
+        const list = Object.values(imported).sort((a, b) => a.z - b.z);
+        const box = bounds(list.filter(isShape));
+        const existing = bounds(Object.values(elementsRef.current).filter(isShape));
+        const rect = svgRef.current?.getBoundingClientRect();
+
+        if (!box || !rect) {
             return;
         }
 
-        const clone = svg.cloneNode(true) as SVGSVGElement;
-        inlineTextStyles(svg, clone);
-        const content = clone.querySelector('[data-layer="content"]');
-        clone.querySelectorAll('[data-export="skip"]').forEach((node) => node.remove());
-        content?.setAttribute('transform', '');
-        clone.setAttribute('viewBox', `${box.x - 40} ${box.y - 60} ${box.w + 80} ${box.h + 120}`);
-        clone.setAttribute('width', String(box.w + 80));
-        clone.setAttribute('height', String(box.h + 120));
-        const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'myro-board.svg';
-        link.click();
-        URL.revokeObjectURL(link.href);
+        const middle = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const target = existing
+            ? { x: existing.x + existing.w + 160, y: existing.y }
+            : { x: middle.x - box.w / 2, y: middle.y - box.h / 2 };
+        const dx = snap(target.x - box.x);
+        const dy = snap(target.y - box.y);
+        const ids = new Map(list.map((element) => [element.id, newId()]));
+        const placed = list.map((element): BoardElement => {
+            const id = ids.get(element.id) as string;
+
+            return element.type === 'shape'
+                ? { ...element, id, x: element.x + dx, y: element.y + dy, z: nextZ() }
+                : { ...element, id, from: ids.get(element.from) ?? '', to: ids.get(element.to) ?? '', z: nextZ() };
+        });
+
+        commit(placed);
+        onSelectionChange(placed.map((element) => element.id));
+        setImportOpen(false);
+        fitTo({ x: box.x + dx, y: box.y + dy, w: box.w, h: box.h });
     }
 
     const editing = editingId ? elements[editingId] : undefined;
     const single = selection.length === 1 ? elements[selection[0]] : undefined;
     const singleShape = isShape(single) ? single : undefined;
-    const cursorClass = tool === 'hand' ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
+    const cursorClass =
+        tool === 'hand' || presenting ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
 
     return (
         <div className="relative h-full w-full overflow-hidden bg-slate-50">
@@ -987,6 +1117,16 @@ export function Editor({
                         />
                     )}
 
+                    {spotlight && (
+                        <path
+                            d={`M-100000 -100000H100000V100000H-100000Z M${spotlight.x} ${spotlight.y}v${spotlight.h}h${spotlight.w}v${-spotlight.h}Z`}
+                            fill="rgba(15,23,42,0.55)"
+                            fillRule="evenodd"
+                            pointerEvents="none"
+                            data-export="skip"
+                        />
+                    )}
+
                     {Object.values(cursors).map((cursor) => (
                         <g
                             key={cursor.client}
@@ -1025,7 +1165,10 @@ export function Editor({
                 />
             )}
 
-            <div className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+            <div
+                className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                style={presenting ? { display: 'none' } : undefined}
+            >
                 {TOOLS.filter(({ tool: t }) => !readOnly || t === 'select' || t === 'hand').map(
                     ({ tool: t, label }) => (
                         <button
@@ -1054,11 +1197,11 @@ export function Editor({
                 )}
             </div>
 
-            {!readOnly && libraryOpen && (
+            {!readOnly && !presenting && libraryOpen && (
                 <LibraryPanel onPick={(key) => placeIcon(key)} onClose={() => setLibraryOpen(false)} />
             )}
 
-            {readOnly && onComment && selectedElements.length === 1 && (
+            {readOnly && !presenting && onComment && selectedElements.length === 1 && (
                 <div
                     className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg"
                     onPointerDown={(event) => event.stopPropagation()}
@@ -1074,7 +1217,7 @@ export function Editor({
                 </div>
             )}
 
-            {!readOnly && selectedElements.length > 0 && !editingId && (
+            {!readOnly && !presenting && selectedElements.length > 0 && !editingId && (
                 <PropertiesBar
                     selection={selectedElements}
                     onChange={(updated) => commit(updated)}
@@ -1086,7 +1229,10 @@ export function Editor({
                 />
             )}
 
-            <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg">
+            <div
+                className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg"
+                style={presenting ? { display: 'none' } : undefined}
+            >
                 {!readOnly && (
                     <>
                         <button
@@ -1115,19 +1261,32 @@ export function Editor({
                 <button
                     type="button"
                     className="rounded-lg px-2 py-1 hover:bg-slate-100"
-                    onClick={() => zoomBy(1 / 1.2)}
+                    onClick={() => {
+                        navigated();
+                        zoomBy(1 / 1.2);
+                    }}
                 >
                     −
                 </button>
                 <button
                     type="button"
                     className="w-14 rounded-lg px-1 py-1 tabular-nums hover:bg-slate-100"
-                    onClick={fitToContent}
+                    onClick={() => {
+                        navigated();
+                        fitToContent();
+                    }}
                     title="Fit to content"
                 >
                     {Math.round(viewport.zoom * 100)}%
                 </button>
-                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={() => zoomBy(1.2)}>
+                <button
+                    type="button"
+                    className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                    onClick={() => {
+                        navigated();
+                        zoomBy(1.2);
+                    }}
+                >
                     +
                 </button>
                 {!readOnly && (
@@ -1152,12 +1311,46 @@ export function Editor({
                     </>
                 )}
                 <span className="mx-1 h-5 w-px bg-slate-200" />
-                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={exportSvg}>
-                    Export SVG
-                </button>
+                {!readOnly && boardId !== undefined && (
+                    <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                        onClick={() => setImportOpen(true)}
+                    >
+                        Import
+                    </button>
+                )}
+                <div className="relative">
+                    <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                        onClick={() => setExportOpen((open) => !open)}
+                        aria-expanded={exportOpen}
+                    >
+                        Export
+                    </button>
+                    {exportOpen && (
+                        <div className="absolute right-0 bottom-full mb-2 w-40 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                            {EXPORT_FORMATS.map(({ format, label }) => (
+                                <button
+                                    key={format}
+                                    type="button"
+                                    className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-100"
+                                    onClick={() => void exportAs(format)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
             </div>
 
-            {Object.keys(elements).length === 0 && (
+            {importOpen && !readOnly && boardId !== undefined && (
+                <ImportDialog boardId={boardId} onImport={placeImported} onClose={() => setImportOpen(false)} />
+            )}
+
+            {Object.keys(elements).length === 0 && !presenting && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                     <div className="rounded-xl bg-white/80 px-6 py-4 text-center text-sm text-slate-500 shadow-sm">
                         Pick a shape on the left and click the canvas, or double-click anywhere to add a sticky note.
@@ -1168,55 +1361,6 @@ export function Editor({
             )}
         </div>
     );
-}
-
-const EXPORTED_STYLES = [
-    'box-sizing',
-    'flex-direction',
-    'font-style',
-    'display',
-    'align-items',
-    'justify-content',
-    'width',
-    'height',
-    'overflow',
-    'white-space',
-    'overflow-wrap',
-    'word-break',
-    'text-align',
-    'font-family',
-    'font-size',
-    'font-weight',
-    'line-height',
-    'color',
-    'background-color',
-    'border-radius',
-    'padding',
-];
-
-/** Tailwind classes don't travel with a downloaded SVG, so copy the computed text styles onto the clone... */
-function inlineTextStyles(source: SVGSVGElement, clone: SVGSVGElement) {
-    const originals = source.querySelectorAll('foreignObject *');
-    const copies = clone.querySelectorAll('foreignObject *');
-
-    originals.forEach((original, i) => {
-        const copy = copies[i] as HTMLElement | undefined;
-
-        if (!copy) {
-            return;
-        }
-
-        const computed = getComputedStyle(original);
-        copy.setAttribute(
-            'style',
-            EXPORTED_STYLES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';'),
-        );
-        copy.removeAttribute('class');
-    });
-
-    clone
-        .querySelectorAll('foreignObject > *')
-        .forEach((node) => node.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'));
 }
 
 function resized(original: ShapeElement, handle: Handle, dx: number, dy: number): ShapeElement {

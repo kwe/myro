@@ -176,7 +176,9 @@ impl Element {
                 }
             }
             Element::Connector(connector) => {
-                if connector.label.chars().count() > MAX_TEXT
+                if connector.from == connector.to {
+                    Some("A connector must join two different shapes.")
+                } else if connector.label.chars().count() > MAX_TEXT
                     || too_long(&[&connector.from, &connector.to, &connector.stroke])
                 {
                     Some("This connector's label, ends or colour are too long.")
@@ -250,6 +252,16 @@ mod tests {
         let connector = json!({
             "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
             "dashed": false, "arrow": "end", "routing": "smart", "toPort": "middle", "z": 1
+        });
+
+        assert!(validated(HashMap::from([("c".to_string(), connector)])).is_err());
+    }
+
+    #[test]
+    fn rejects_a_connector_from_a_shape_to_itself() {
+        let connector = json!({
+            "id": "c", "type": "connector", "from": "a", "to": "a", "label": "", "stroke": "#4b5563",
+            "dashed": false, "arrow": "end", "routing": "straight", "z": 1
         });
 
         assert!(validated(HashMap::from([("c".to_string(), connector)])).is_err());

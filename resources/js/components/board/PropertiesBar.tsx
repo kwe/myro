@@ -1,5 +1,6 @@
 import { PALETTE, STICKY_COLORS, STROKES, isConnector, isShape, nextZ } from '../../lib/elements';
-import type { ArrowStyle, BoardElement, ConnectorElement, ShapeElement } from '../../types';
+import type { LayoutDirection } from '../../lib/layout';
+import type { ArrowStyle, BoardElement, ConnectorElement, Routing, ShapeElement } from '../../types';
 import { icons } from './icons';
 
 interface Props {
@@ -7,14 +8,16 @@ interface Props {
     onChange: (updated: BoardElement[]) => void;
     onDelete: () => void;
     onDuplicate: () => void;
+    onArrange: (direction: LayoutDirection) => void;
     onComment: () => void;
     canComment: boolean;
 }
 
-export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onComment, canComment }: Props) {
+export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onArrange, onComment, canComment }: Props) {
     const shapes = selection.filter(isShape);
     const connectors = selection.filter(isConnector);
     const allSticky = shapes.length > 0 && shapes.every((s) => s.kind === 'sticky');
+    const pinned = connectors.some((c) => c.fromPort || c.toPort);
 
     const updateShapes = (patch: (s: ShapeElement) => Partial<ShapeElement>) =>
         onChange(shapes.map((s) => ({ ...s, ...patch(s) })));
@@ -70,6 +73,17 @@ export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onCo
                     <IconButton title="Send to back" onClick={() => updateShapes(() => ({ z: -nextZ() }))}>
                         {icons.back}
                     </IconButton>
+                    {shapes.length >= 2 && (
+                        <>
+                            <Divider />
+                            <IconButton title="Tidy up left to right (⇧L)" onClick={() => onArrange('right')}>
+                                {icons.layoutRight}
+                            </IconButton>
+                            <IconButton title="Tidy up top to bottom" onClick={() => onArrange('down')}>
+                                {icons.layoutDown}
+                            </IconButton>
+                        </>
+                    )}
                 </>
             )}
 
@@ -101,16 +115,26 @@ export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onCo
                         />
                         Dashed
                     </label>
-                    <label className="flex items-center gap-1 text-xs">
-                        <input
-                            type="checkbox"
-                            checked={connectors[0].routing === 'elbow'}
-                            onChange={(event) =>
-                                updateConnectors({ routing: event.target.checked ? 'elbow' : 'straight' })
-                            }
-                        />
-                        Elbow
-                    </label>
+                    <select
+                        title="Routing"
+                        className="rounded border border-slate-200 bg-white px-1 py-0.5 text-xs"
+                        value={connectors[0].routing}
+                        onChange={(event) => updateConnectors({ routing: event.target.value as Routing })}
+                    >
+                        <option value="smart">Smart (avoids shapes)</option>
+                        <option value="elbow">Elbow</option>
+                        <option value="straight">Straight</option>
+                    </select>
+                    {pinned && (
+                        <button
+                            type="button"
+                            title="Let the connector pick the best sides of its shapes again"
+                            className="rounded px-1.5 text-xs hover:bg-slate-100"
+                            onClick={() => updateConnectors({ fromPort: null, toPort: null })}
+                        >
+                            Unpin ends
+                        </button>
+                    )}
                 </>
             )}
 

@@ -313,3 +313,26 @@ async fn icon_shapes_without_a_library_key_are_rejected(app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test]
+async fn smart_connectors_keep_their_pinned_ports(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+    let connector = json!({
+        "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
+        "dashed": false, "arrow": "end", "routing": "smart", "fromPort": "bottom", "toPort": "left", "z": 2
+    });
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&user)
+        .json(json!({ "upserts": { "c": connector } }))
+        .await
+        .assert_no_content();
+
+    let board = Board::find_or_fail(board.id).await?;
+    assert_eq!(board.elements["c"]["routing"], "smart");
+    assert_eq!(board.elements["c"]["fromPort"], "bottom");
+    assert_eq!(board.elements["c"]["toPort"], "left");
+
+    Ok(())
+}

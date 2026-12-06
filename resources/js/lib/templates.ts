@@ -84,7 +84,7 @@ export const TEMPLATES: Template[] = [
             c(api, cache, 'reads');
             c(api, queue, 'enqueue', { dashed: true });
             c(queue, worker, 'consume', { dashed: true });
-            c(worker, db, '', { dashed: true, routing: 'elbow' });
+            c(worker, db, '', { dashed: true });
 
             s('sticky', 80, 440, 'Open questions:\n- Multi-region?\n- Cache invalidation strategy');
 
@@ -110,7 +110,7 @@ export const TEMPLATES: Template[] = [
             c(valid, process, 'yes');
             c(valid, reject, 'no');
             c(process, end);
-            c(reject, end, '', { routing: 'elbow' });
+            c(reject, end);
 
             return done();
         },

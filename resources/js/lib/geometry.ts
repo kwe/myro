@@ -1,9 +1,18 @@
-import type { ConnectorElement, ShapeElement } from '../types';
+import type { ConnectorElement, Elements, Port, ShapeElement } from '../types';
+import { isShape } from './elements';
+import { textArea } from '../components/board/ShapeView';
+import {
+    labelPoint,
+    obstaclesBetween,
+    portPoint,
+    roundedPath,
+    routeOrthogonal,
+    simplify,
+    type Point,
+    type Rect,
+} from './routing';
 
-export interface Point {
-    x: number;
-    y: number;
-}
+export type { Point };
 
 export function center(shape: ShapeElement): Point {
     return { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 };
@@ -43,23 +52,92 @@ export function edgePoint(shape: ShapeElement, toward: Point): Point {
 export interface ConnectorPath {
     d: string;
     mid: Point;
+    start: Point;
+    end: Point;
 }
 
-export function connectorPath(connector: ConnectorElement, from: ShapeElement, to: ShapeElement): ConnectorPath {
-    if (connector.routing === 'elbow') {
-        return elbowPath(from, to);
+/** The line a connector draws between its two shapes, or null while either end is missing. */
+export function connectorPath(connector: ConnectorElement, elements: Elements): ConnectorPath | null {
+    const from = elements[connector.from];
+    const to = elements[connector.to];
+
+    if (!isShape(from) || !isShape(to)) {
+        return null;
     }
 
-    const start = edgePoint(from, center(to));
-    const end = edgePoint(to, center(from));
+    const { fromPort, toPort } = connector;
 
-    return {
-        d: `M ${start.x} ${start.y} L ${end.x} ${end.y}`,
-        mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
-    };
+    if (connector.routing === 'smart' || (connector.routing === 'elbow' && (fromPort || toPort))) {
+        const obstacles =
+            connector.routing === 'smart' ? obstaclesBetween(from, to, shapesOf(elements)).map(footprint) : [];
+        const points = cachedRoute(from, to, obstacles, fromPort ?? null, toPort ?? null);
+
+        if (points) {
+            return polyline(points);
+        }
+    }
+
+    if (connector.routing === 'straight' || fromPort || toPort) {
+        const start = fromPort
+            ? portPoint(from, fromPort)
+            : edgePoint(from, toPort ? portPoint(to, toPort) : center(to));
+        const end = toPort ? portPoint(to, toPort) : edgePoint(to, fromPort ? portPoint(from, fromPort) : center(from));
+
+        return polyline([start, end]);
+    }
+
+    return polyline(elbowPoints(from, to));
 }
 
-function elbowPath(from: ShapeElement, to: ShapeElement): ConnectorPath {
+function polyline(points: Point[]): ConnectorPath {
+    return { d: roundedPath(points), mid: labelPoint(points), start: points[0], end: points[points.length - 1] };
+}
+
+/** The area a shape draws on, including a label that hangs outside its box (actors, frames). */
+export function footprint(shape: ShapeElement): Rect {
+    const label = textArea(shape);
+    const x = Math.min(shape.x, shape.x + label.x);
+    const y = Math.min(shape.y, shape.y + label.y);
+    const right = Math.max(shape.x + shape.w, shape.x + label.x + label.w);
+    const bottom = Math.max(shape.y + shape.h, shape.y + label.y + label.h);
+
+    return { x, y, w: right - x, h: bottom - y };
+}
+
+// Every element change re-renders every connector, so remember routes by the geometry they depend on: dragging one
+// shape then only re-routes the connectors that touch it or steer around it.
+const routes = new Map<string, Point[] | null>();
+const MAX_CACHED_ROUTES = 5_000;
+
+function cachedRoute(from: Rect, to: Rect, obstacles: Rect[], fromPort: Port | null, toPort: Port | null) {
+    const rect = (r: Rect) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`;
+    const key = [rect(from), rect(to), fromPort, toPort, ...obstacles.map(rect)].join('|');
+
+    if (!routes.has(key)) {
+        if (routes.size >= MAX_CACHED_ROUTES) {
+            routes.clear();
+        }
+
+        routes.set(key, routeOrthogonal(from, to, obstacles, fromPort, toPort));
+    }
+
+    return routes.get(key)!;
+}
+
+const shapeLists = new WeakMap<Elements, ShapeElement[]>();
+
+function shapesOf(elements: Elements): ShapeElement[] {
+    let shapes = shapeLists.get(elements);
+
+    if (!shapes) {
+        shapes = Object.values(elements).filter(isShape);
+        shapeLists.set(elements, shapes);
+    }
+
+    return shapes;
+}
+
+function elbowPoints(from: ShapeElement, to: ShapeElement): Point[] {
     const a = center(from);
     const b = center(to);
     const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
@@ -69,20 +147,24 @@ function elbowPath(from: ShapeElement, to: ShapeElement): ConnectorPath {
         const endX = b.x > a.x ? to.x : to.x + to.w;
         const midX = (startX + endX) / 2;
 
-        return {
-            d: `M ${startX} ${a.y} L ${midX} ${a.y} L ${midX} ${b.y} L ${endX} ${b.y}`,
-            mid: { x: midX, y: (a.y + b.y) / 2 },
-        };
+        return simplify([
+            { x: startX, y: a.y },
+            { x: midX, y: a.y },
+            { x: midX, y: b.y },
+            { x: endX, y: b.y },
+        ]);
     }
 
     const startY = b.y > a.y ? from.y + from.h : from.y;
     const endY = b.y > a.y ? to.y : to.y + to.h;
     const midY = (startY + endY) / 2;
 
-    return {
-        d: `M ${a.x} ${startY} L ${a.x} ${midY} L ${b.x} ${midY} L ${b.x} ${endY}`,
-        mid: { x: (a.x + b.x) / 2, y: midY },
-    };
+    return simplify([
+        { x: a.x, y: startY },
+        { x: a.x, y: midY },
+        { x: b.x, y: midY },
+        { x: b.x, y: endY },
+    ]);
 }
 
 export function intersects(shape: ShapeElement, rect: { x: number; y: number; w: number; h: number }): boolean {

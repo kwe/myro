@@ -9,12 +9,13 @@ interface Props {
     boardId: number;
     me: User;
     isOwner: boolean;
+    canEdit: boolean;
     currentElements: () => Elements;
     onRestore: (elements: Elements) => void;
     onClose: () => void;
 }
 
-export function HistoryPanel({ boardId, me, isOwner, currentElements, onRestore, onClose }: Props) {
+export function HistoryPanel({ boardId, me, isOwner, canEdit, currentElements, onRestore, onClose }: Props) {
     const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
@@ -143,27 +144,30 @@ export function HistoryPanel({ boardId, me, isOwner, currentElements, onRestore,
                 </button>
             </div>
 
-            <form onSubmit={(event) => void save(event)} className="space-y-2 border-b border-slate-200 p-3">
-                <input
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={120}
-                    placeholder="Name this version"
-                    aria-label="Snapshot name"
-                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-400"
-                />
-                <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] text-slate-400">Restoring can be undone with ⌘Z.</p>
-                    <button
-                        type="submit"
-                        disabled={busy || !name.trim()}
-                        className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-                    >
-                        {busy ? 'Saving…' : 'Save snapshot'}
-                    </button>
-                </div>
-                {error && <p className="text-xs text-red-600">{error}</p>}
-            </form>
+            {canEdit && (
+                <form onSubmit={(event) => void save(event)} className="space-y-2 border-b border-slate-200 p-3">
+                    <input
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        maxLength={120}
+                        placeholder="Name this version"
+                        aria-label="Snapshot name"
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-400"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-400">Restoring can be undone with ⌘Z.</p>
+                        <button
+                            type="submit"
+                            disabled={busy || !name.trim()}
+                            className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                        >
+                            {busy ? 'Saving…' : 'Save snapshot'}
+                        </button>
+                    </div>
+                    {error && <p className="text-xs text-red-600">{error}</p>}
+                </form>
+            )}
+            {!canEdit && error && <p className="px-4 pt-3 text-xs text-red-600">{error}</p>}
 
             <ol className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
                 {snapshots === null && !error && <li className="px-1 text-sm text-slate-400">Loading…</li>}
@@ -189,45 +193,47 @@ export function HistoryPanel({ boardId, me, isOwner, currentElements, onRestore,
                                 </p>
                             </div>
                         </div>
-                        <div className="mt-2 flex items-center gap-2">
-                            {confirming === snapshot.id ? (
-                                <>
+                        {canEdit && (
+                            <div className="mt-2 flex items-center gap-2">
+                                {confirming === snapshot.id ? (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => void restore(snapshot)}
+                                            className="rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                                        >
+                                            Replace the board
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setConfirming(null)}
+                                            className="rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-200"
+                                        >
+                                            Cancel
+                                        </button>
+                                    </>
+                                ) : restored === snapshot.id ? (
+                                    <span className="px-1 py-1 text-xs font-medium text-emerald-600">Restored</span>
+                                ) : (
                                     <button
                                         type="button"
-                                        onClick={() => void restore(snapshot)}
-                                        className="rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                                        onClick={() => setConfirming(snapshot.id)}
+                                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                                     >
-                                        Replace the board
+                                        Restore
                                     </button>
+                                )}
+                                {(snapshot.user_id === me.id || isOwner) && (
                                     <button
                                         type="button"
-                                        onClick={() => setConfirming(null)}
-                                        className="rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-200"
+                                        onClick={() => void remove(snapshot)}
+                                        className="ml-auto text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 hover:text-red-600 focus:opacity-100"
                                     >
-                                        Cancel
+                                        Delete
                                     </button>
-                                </>
-                            ) : restored === snapshot.id ? (
-                                <span className="px-1 py-1 text-xs font-medium text-emerald-600">Restored</span>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => setConfirming(snapshot.id)}
-                                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
-                                >
-                                    Restore
-                                </button>
-                            )}
-                            {(snapshot.user_id === me.id || isOwner) && (
-                                <button
-                                    type="button"
-                                    onClick={() => void remove(snapshot)}
-                                    className="ml-auto text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 hover:text-red-600 focus:opacity-100"
-                                >
-                                    Delete
-                                </button>
-                            )}
-                        </div>
+                                )}
+                            </div>
+                        )}
                     </li>
                 ))}
                 {hasMore && (

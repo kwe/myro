@@ -5,7 +5,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::models::{Board, Snapshot, User};
+use crate::models::{Board, Role, Snapshot, User};
 use crate::support::elements;
 
 const PAGE: u64 = 30;
@@ -32,7 +32,7 @@ pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(page): Query<HistoryPage>,
 ) -> laravel::Result<Json<Value>> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
 
     let mut query = board.snapshots().with(Snapshot::user);
 
@@ -53,7 +53,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSnapshot>,
 ) -> laravel::Result<Json<Value>> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Editor).await?;
 
     if board.snapshots().count().await? >= MAX_PER_BOARD {
         laravel::validation::invalid!("name" => "This board has 200 snapshots. Delete an old one to save another.");
@@ -81,7 +81,7 @@ pub async fn show(
     snapshot: Snapshot,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Json<Value>> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
 
     Ok(Json(json!({ "elements": snapshot.elements })))
 }
@@ -91,7 +91,7 @@ pub async fn destroy(
     snapshot: Snapshot,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<NoContent> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Editor).await?;
     laravel::abort_unless(snapshot.user_id == user.id || board.is_owned_by(&user), 403)?;
 
     snapshot.delete().await?;

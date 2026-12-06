@@ -1,10 +1,10 @@
 mod support;
 
-use app::models::{Board, Snapshot, User};
+use app::models::{Board, Role, Snapshot, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use support::{board_for, sticky};
+use support::{board_for, member_of, sticky};
 
 async fn snapshot_of(board: &Board, user: &User, name: &str) -> laravel::Result<Snapshot> {
     create!(Snapshot {
@@ -187,10 +187,9 @@ async fn snapshots_are_only_reachable_through_their_own_board(app: Application) 
 #[laravel::test]
 async fn authors_and_the_owner_can_delete_snapshots_but_others_cannot(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    let author = User::factory().create().await?;
-    let other = User::factory().create().await?;
     let board = board_for(&owner).await?;
-    board.members().attach([&author, &other]).await?;
+    let author = member_of(&board, Role::Editor).await?;
+    let other = member_of(&board, Role::Editor).await?;
     let first = snapshot_of(&board, &author, "first").await?;
     let second = snapshot_of(&board, &author, "second").await?;
 
@@ -220,6 +219,34 @@ async fn a_board_keeps_at_most_200_snapshots(app: Application) -> laravel::Resul
         .json(json!({ "name": "one too many" }))
         .await
         .assert_invalid(&["name"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_can_browse_history_but_not_change_it(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let viewer = member_of(&board, Role::Viewer).await?;
+    let snapshot = snapshot_of(&board, &viewer, "theirs").await?;
+
+    app.get(format!("/boards/{}/snapshots", board.id))
+        .acting_as(&viewer)
+        .await
+        .assert_ok();
+    app.get(format!("/boards/{}/snapshots/{}", board.id, snapshot.id))
+        .acting_as(&viewer)
+        .await
+        .assert_ok();
+    app.post(format!("/boards/{}/snapshots", board.id))
+        .acting_as(&viewer)
+        .json(json!({ "name": "planted", "elements": {} }))
+        .await
+        .assert_forbidden();
+    app.delete(format!("/boards/{}/snapshots/{}", board.id, snapshot.id))
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
 
     Ok(())
 }

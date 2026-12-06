@@ -76,8 +76,10 @@ async fn members_can_open_a_board(app: Application) -> laravel::Result<()> {
         .component("Boards/Show")
         .equals("board.elements.a.text", "API")
         .equals("is_owner", true)
-        .has("share_url")
-        .missing("board.share_token");
+        .equals("role", "editor")
+        .has("sharing.invite_url")
+        .missing("board.share_token")
+        .missing("board.public_token");
 
     Ok(())
 }

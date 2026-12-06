@@ -45,7 +45,7 @@ A 40 second tour: search the dashboard, open a board a teammate is already editi
 - **Smart connectors** route around shapes and pick the best sides of each shape. Drag a connector end onto a shape's top, right, bottom or left port to pin it there. Connectors can also be elbow or straight, with labels, arrows at either or both ends, and dashed lines. Drag from a selected shape's blue dot onto empty canvas to create a linked copy.
 - **Auto-layout** arranges the selected shapes, or the whole board, left to right (`⇧L`) or top to bottom, following the connectors.
 - **Group and ungroup** (`⌘G` / `⇧⌘G`, the properties bar or the right-click menu). Clicking a grouped shape selects the whole group, and Alt-click picks out one member.
-- **Layering**: bring to front and send to back.
+- **Layering**: bring to front and send to back. A shape sent to back sits beneath frames and connectors, so you can put a big background shape behind a whole diagram.
 - **Editing**: per-person undo and redo that never reverts a collaborator's edits, duplicate, copy and paste, arrow-key nudging, snap to grid, zoom and pan, and fit to content.
 
 <table>

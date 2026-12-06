@@ -1,0 +1,41 @@
+<mxfile host="app.diagrams.net" version="24.7.17">
+  <diagram id="page-1" name="Checkout">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="lane" value="Payments" style="swimlane;startSize=23;" vertex="1" parent="1">
+          <mxGeometry x="300" y="40" width="260" height="220" as="geometry" />
+        </mxCell>
+        <mxCell id="web" value="Web &lt;b&gt;app&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="40" y="80" width="120" height="60" as="geometry" />
+        </mxCell>
+        <UserObject label="Stripe" link="https://stripe.com" id="stripe">
+          <mxCell style="ellipse;whiteSpace=wrap;html=1;" vertex="1" parent="lane">
+            <mxGeometry x="60" y="40" width="120" height="80" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="db" value="Orders" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=none;" vertex="1" parent="lane">
+          <mxGeometry x="60" y="140" width="100" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="pay" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;" edge="1" parent="1" source="web" target="stripe">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="pay-label" value="charge" style="edgeLabel;html=1;" vertex="1" connectable="0" parent="pay">
+          <mxGeometry x="-0.1" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="save" value="save" style="endArrow=none;startArrow=classic;html=1;" edge="1" parent="1" source="stripe" target="db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="retry" value="retry" style="html=1;" edge="1" parent="1" source="web" target="web">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="loose" style="html=1;" edge="1" parent="1" source="web">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="10" y="10" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

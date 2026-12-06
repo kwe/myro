@@ -19,7 +19,7 @@ A 40 second tour: search the dashboard, open a board a teammate is already editi
 - **Templates**: blank, system architecture, flowchart, cloud network layout, event-driven services, C4 system context, C4 containers, sequence diagram, AWS serverless app, Kubernetes deployment and planning retro.
 - **Dashboard**: every board you own or were invited to, with its element count, owner and last update.
 - **Search** across board names, tags and the text inside shapes and connector labels. Matching text is highlighted on each card.
-- **Folders** are personal, so you can file a shared board your own way. **Favorites** pin boards to the top, and **tags** are shared by everyone on the board.
+- **Folders** are personal, so you can file a shared board your own way. Star boards as **favorites** and open them from the Favorites filter. **Tags** are shared by everyone on the board.
 
 <table>
   <tr>

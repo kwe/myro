@@ -132,3 +132,28 @@ describe('isBoardElement', () => {
         expect(isBoardElement({ ...line, fromPort: 'middle' })).toBe(false);
     });
 });
+
+describe('routing a busy board', () => {
+    it('routes 200 connectors among 150 shapes quickly, and re-routes only what a drag touches', () => {
+        const shapes = Array.from({ length: 150 }, (_, i) => shape('rect', (i % 15) * 260, Math.floor(i / 15) * 180));
+        // Mostly short hops to nearby shapes, plus some that cross a few rows, as on a real diagram.
+        const hops = [1, 15, 16, 2, 31];
+        const lines = Array.from({ length: 200 }, (_, i) =>
+            connector(shapes[i % 118].id, shapes[((i % 118) + hops[i % hops.length]) % 150].id, { routing: 'smart' }),
+        );
+        const elements = toMap([...shapes, ...lines]);
+        const routeAll = (board: typeof elements) => lines.forEach((line) => connectorPath(line, board));
+
+        let started = performance.now();
+        routeAll(elements);
+        const cold = performance.now() - started;
+
+        const dragged = toMap([...shapes.slice(1), { ...shapes[0], x: shapes[0].x + 10 }, ...lines]);
+        started = performance.now();
+        routeAll(dragged);
+        const warm = performance.now() - started;
+
+        expect(cold).toBeLessThan(1500);
+        expect(warm).toBeLessThan(cold / 4);
+    });
+});

@@ -273,11 +273,16 @@ export function Editor({
         });
     }, [elementsRef]);
 
-    /** Tidies the selected shapes, or the whole board when fewer than two shapes are selected. */
+    /** Tidies the selected shapes, or the whole board when nothing is selected. */
     const arrange = useCallback(
         (direction: LayoutDirection) => {
             const chosen = selection.filter((id) => isShape(elementsRef.current[id]));
-            const moved = autoLayout(elementsRef.current, chosen.length >= 2 ? chosen : null, direction);
+
+            if (selection.length > 0 && chosen.length < 2) {
+                return;
+            }
+
+            const moved = autoLayout(elementsRef.current, chosen.length > 0 ? chosen : null, direction);
 
             if (moved.length > 0) {
                 commit(moved);
@@ -1086,7 +1091,7 @@ export function Editor({
                 <span className="mx-1 h-5 w-px bg-slate-200" />
                 <button
                     type="button"
-                    title="Auto-layout left to right (⇧L). Arranges the selection, or the whole board."
+                    title="Auto-layout left to right (⇧L). Arranges the selected shapes, or the whole board when nothing is selected."
                     className="rounded-lg p-1.5 hover:bg-slate-100"
                     onClick={() => arrange('right')}
                 >
@@ -1094,7 +1099,7 @@ export function Editor({
                 </button>
                 <button
                     type="button"
-                    title="Auto-layout top to bottom. Arranges the selection, or the whole board."
+                    title="Auto-layout top to bottom. Arranges the selected shapes, or the whole board when nothing is selected."
                     className="rounded-lg p-1.5 hover:bg-slate-100"
                     onClick={() => arrange('down')}
                 >

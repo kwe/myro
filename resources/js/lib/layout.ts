@@ -1,5 +1,6 @@
 import type { BoardElement, ConnectorElement, Elements, ShapeElement } from '../types';
 import { isConnector, isShape } from './elements';
+import { footprint } from './geometry';
 
 export type LayoutDirection = 'right' | 'down';
 
@@ -46,7 +47,7 @@ export function autoLayout(elements: Elements, ids: string[] | null, direction: 
     }
 
     const units: Unit[] = tops.map((top) => ({
-        box: { x: top.x, y: top.y, w: top.w, h: top.h },
+        box: footprint(top),
         members: top.kind === 'frame' ? [top, ...shapes.filter((s) => within(s, top))] : [top],
     }));
     const owner = new Map<string, number>();

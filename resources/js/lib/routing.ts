@@ -117,7 +117,7 @@ function union(rects: Rect[]): Rect {
  * The shapes a route between `from` and `to` has to steer around: everything near the pair that isn't a frame
  * or a shape enclosing either end, widened twice so a detour around one obstacle also sees its neighbours.
  */
-export function obstaclesBetween(from: ShapeElement, to: ShapeElement, shapes: ShapeElement[]): Rect[] {
+export function obstaclesBetween(from: ShapeElement, to: ShapeElement, shapes: ShapeElement[]): ShapeElement[] {
     const candidates = shapes.filter(
         (s) =>
             s.id !== from.id &&
@@ -317,10 +317,7 @@ function search(
     const hugsX = new Set(edgeXs.filter((x) => x !== startStub.x && x !== endStub.x));
     const hugsY = new Set(edgeYs.filter((y) => y !== startStub.y && y !== endStub.y));
     const index = (col: number, row: number) => row * xs.length + col;
-    const free = (point: Point) => !blocked.some((rect) => strictlyInside(point, rect));
-    const nodeFree = new Uint8Array(xs.length * ys.length);
-
-    ys.forEach((y, row) => xs.forEach((x, col) => (nodeFree[index(col, row)] = free({ x, y }) ? 1 : 0)));
+    const { nodeFree, rightFree, downFree } = freeGrid(xs, ys, blocked);
 
     const startNode = index(xs.indexOf(round(startStub.x)), ys.indexOf(round(startStub.y)));
     const endNode = index(xs.indexOf(round(endStub.x)), ys.indexOf(round(endStub.y)));
@@ -375,7 +372,16 @@ function search(
             const a = { x: xs[col], y: ys[row] };
             const b = { x: xs[nextCol], y: ys[nextRow] };
 
-            if (!nodeFree[nextNode] || !free({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) {
+            const edgeFree =
+                next === 1
+                    ? rightFree[node]
+                    : next === 3
+                      ? rightFree[nextNode]
+                      : next === 2
+                        ? downFree[node]
+                        : downFree[nextNode];
+
+            if (!nodeFree[nextNode] || !edgeFree) {
                 continue;
             }
 
@@ -405,6 +411,36 @@ function search(
     }
 
     return { points: [start, ...path, end], cost: finishCost };
+}
+
+/**
+ * Marks which grid nodes, and which edges to the node on their right and below, lie outside every blocked area.
+ * Built once per search from each area's span of grid lines, so the search itself never scans the obstacles.
+ */
+function freeGrid(xs: number[], ys: number[], blocked: Rect[]) {
+    const index = (col: number, row: number) => row * xs.length + col;
+    const nodeFree = new Uint8Array(xs.length * ys.length).fill(1);
+    const rightFree = new Uint8Array(xs.length * ys.length).fill(1);
+    const downFree = new Uint8Array(xs.length * ys.length).fill(1);
+    const inside = (value: number, start: number, size: number) =>
+        value > start + EPSILON && value < start + size - EPSILON;
+    const spans = (lines: number[], start: number, size: number) => ({
+        on: lines.flatMap((v, i) => (inside(v, start, size) ? [i] : [])),
+        between: lines.slice(1).flatMap((v, i) => (inside((v + lines[i]) / 2, start, size) ? [i] : [])),
+    });
+
+    for (const rect of blocked) {
+        const cols = spans(xs, rect.x, rect.w);
+        const rows = spans(ys, rect.y, rect.h);
+
+        rows.on.forEach((row) => {
+            cols.on.forEach((col) => (nodeFree[index(col, row)] = 0));
+            cols.between.forEach((col) => (rightFree[index(col, row)] = 0));
+        });
+        cols.on.forEach((col) => rows.between.forEach((row) => (downFree[index(col, row)] = 0)));
+    }
+
+    return { nodeFree, rightFree, downFree };
 }
 
 function round(value: number): number {

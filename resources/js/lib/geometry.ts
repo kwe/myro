@@ -1,6 +1,16 @@
-import type { ConnectorElement, Elements, ShapeElement } from '../types';
+import type { ConnectorElement, Elements, Port, ShapeElement } from '../types';
 import { isShape } from './elements';
-import { labelPoint, obstaclesBetween, portPoint, roundedPath, routeOrthogonal, simplify, type Point } from './routing';
+import { textArea } from '../components/board/ShapeView';
+import {
+    labelPoint,
+    obstaclesBetween,
+    portPoint,
+    roundedPath,
+    routeOrthogonal,
+    simplify,
+    type Point,
+    type Rect,
+} from './routing';
 
 export type { Point };
 
@@ -58,8 +68,9 @@ export function connectorPath(connector: ConnectorElement, elements: Elements): 
     const { fromPort, toPort } = connector;
 
     if (connector.routing === 'smart' || (connector.routing === 'elbow' && (fromPort || toPort))) {
-        const obstacles = connector.routing === 'smart' ? obstaclesBetween(from, to, shapesOf(elements)) : [];
-        const points = routeOrthogonal(from, to, obstacles, fromPort, toPort);
+        const obstacles =
+            connector.routing === 'smart' ? obstaclesBetween(from, to, shapesOf(elements)).map(footprint) : [];
+        const points = cachedRoute(from, to, obstacles, fromPort ?? null, toPort ?? null);
 
         if (points) {
             return polyline(points);
@@ -80,6 +91,37 @@ export function connectorPath(connector: ConnectorElement, elements: Elements): 
 
 function polyline(points: Point[]): ConnectorPath {
     return { d: roundedPath(points), mid: labelPoint(points), start: points[0], end: points[points.length - 1] };
+}
+
+/** The area a shape draws on, including a label that hangs outside its box (actors, frames). */
+export function footprint(shape: ShapeElement): Rect {
+    const label = textArea(shape);
+    const x = Math.min(shape.x, shape.x + label.x);
+    const y = Math.min(shape.y, shape.y + label.y);
+    const right = Math.max(shape.x + shape.w, shape.x + label.x + label.w);
+    const bottom = Math.max(shape.y + shape.h, shape.y + label.y + label.h);
+
+    return { x, y, w: right - x, h: bottom - y };
+}
+
+// Every element change re-renders every connector, so remember routes by the geometry they depend on: dragging one
+// shape then only re-routes the connectors that touch it or steer around it.
+const routes = new Map<string, Point[] | null>();
+const MAX_CACHED_ROUTES = 5_000;
+
+function cachedRoute(from: Rect, to: Rect, obstacles: Rect[], fromPort: Port | null, toPort: Port | null) {
+    const rect = (r: Rect) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`;
+    const key = [rect(from), rect(to), fromPort, toPort, ...obstacles.map(rect)].join('|');
+
+    if (!routes.has(key)) {
+        if (routes.size >= MAX_CACHED_ROUTES) {
+            routes.clear();
+        }
+
+        routes.set(key, routeOrthogonal(from, to, obstacles, fromPort, toPort));
+    }
+
+    return routes.get(key)!;
 }
 
 const shapeLists = new WeakMap<Elements, ShapeElement[]>();

@@ -14,6 +14,7 @@ interface Props {
 export function Sidebar({ filters, folders, tags }: Props) {
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState('');
+    const [error, setError] = useState<string | null>(null);
     const scoped = filters.favorites || filters.folder !== null || filters.tag !== null;
 
     const createFolder = (event: FormEvent) => {
@@ -25,8 +26,10 @@ export function Sidebar({ filters, folders, tags }: Props) {
                 preserveScroll: true,
                 onSuccess: () => {
                     setName('');
+                    setError(null);
                     setCreating(false);
                 },
+                onError: (errors) => setError(errors.name ?? 'Could not create the folder.'),
             },
         );
     };
@@ -61,11 +64,16 @@ export function Sidebar({ filters, folders, tags }: Props) {
                         <input
                             autoFocus
                             value={name}
-                            onChange={(event) => setName(event.target.value)}
+                            onChange={(event) => {
+                                setName(event.target.value);
+                                setError(null);
+                            }}
+                            maxLength={60}
                             onKeyDown={(event) => event.key === 'Escape' && setCreating(false)}
                             placeholder="Folder name"
                             className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-indigo-500"
                         />
+                        {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
                     </form>
                 )}
                 <div className="space-y-0.5">

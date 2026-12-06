@@ -116,7 +116,14 @@ function DashboardHeader({ filters, folders }: { filters: BoardFilters; folders:
     const rename = () => {
         const name = folder && window.prompt('Rename folder', folder.name)?.trim();
         if (folder && name && name !== folder.name) {
-            router.patch(`/folders/${folder.id}`, { name }, { preserveScroll: true });
+            router.patch(
+                `/folders/${folder.id}`,
+                { name },
+                {
+                    preserveScroll: true,
+                    onError: (errors) => window.alert(errors.name ?? 'Could not rename the folder.'),
+                },
+            );
         }
     };
 

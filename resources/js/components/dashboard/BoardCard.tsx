@@ -17,7 +17,8 @@ const options = { preserveScroll: true, preserveState: true };
 
 export function BoardCard({ board, folders, search }: Props) {
     const [editingTags, setEditingTags] = useState(false);
-    const [tagText, setTagText] = useState(board.tags.join(', '));
+    const [tagText, setTagText] = useState('');
+    const [tagError, setTagError] = useState<string | null>(null);
     const favorite = board.join.favorited_at !== null;
     const snippets = matchingSnippets(board.elements ?? {}, search);
 
@@ -39,7 +40,21 @@ export function BoardCard({ board, folders, search }: Props) {
             .split(',')
             .map((tag) => tag.trim())
             .filter(Boolean);
-        router.put(`/boards/${board.id}/tags`, { tags }, { ...options, onSuccess: () => setEditingTags(false) });
+        router.put(
+            `/boards/${board.id}/tags`,
+            { tags },
+            {
+                ...options,
+                onSuccess: () => setEditingTags(false),
+                onError: (errors) => setTagError(Object.values(errors)[0] ?? 'Could not save the tags.'),
+            },
+        );
+    };
+
+    const editTags = () => {
+        setTagText(board.tags.join(', '));
+        setTagError(null);
+        setEditingTags(true);
     };
 
     const destroy = () => {
@@ -85,12 +100,16 @@ export function BoardCard({ board, folders, search }: Props) {
                     <input
                         autoFocus
                         value={tagText}
-                        onChange={(event) => setTagText(event.target.value)}
+                        onChange={(event) => {
+                            setTagText(event.target.value);
+                            setTagError(null);
+                        }}
                         onKeyDown={(event) => event.key === 'Escape' && setEditingTags(false)}
                         placeholder="design, backend, q3"
                         aria-label="Tags, separated by commas"
                         className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs outline-none focus:border-indigo-500"
                     />
+                    {tagError && <p className="mt-1 text-xs text-red-600">{tagError}</p>}
                 </form>
             ) : (
                 <div className="mt-3 flex flex-wrap gap-1">
@@ -106,7 +125,7 @@ export function BoardCard({ board, folders, search }: Props) {
                     ))}
                     <button
                         type="button"
-                        onClick={() => setEditingTags(true)}
+                        onClick={editTags}
                         className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs text-slate-400 hover:border-slate-400 hover:text-slate-600"
                     >
                         {board.tags.length ? 'Edit tags' : '+ Tag'}

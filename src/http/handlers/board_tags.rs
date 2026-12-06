@@ -8,7 +8,13 @@ use crate::models::{Board, User};
 #[validate(authenticated)]
 pub struct BoardTags {
     #[serde(default)]
-    #[validate(max_items(10), each(required, max_length(30)))]
+    #[validate(
+        max_items(10).message("A board can have at most :max tags."),
+        each(
+            required.message("Tags can't be blank."),
+            max_length(30).message("Tags must be at most :max characters."),
+        ),
+    )]
     pub tags: Vec<String>,
 }
 

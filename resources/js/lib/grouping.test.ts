@@ -64,6 +64,16 @@ describe('grouping', () => {
         expect(groups.has(first[a.id].groupId)).toBe(false);
     });
 
+    it('merges the whole group of a connector it pulls in', () => {
+        const d = shape('rect', 900, 0);
+        const withD = { ...board, [d.id]: d };
+        const mixed = apply(withD, group(withD, [ab.id, d.id]));
+        const merged = apply(mixed, group(mixed, [a.id, b.id]));
+
+        expect(merged[d.id].groupId).toBe(merged[a.id].groupId);
+        expect(merged[ab.id].groupId).toBe(merged[a.id].groupId);
+    });
+
     it('ungroups every member of the groups the selection touches', () => {
         const after = apply(board, group(board, [a.id, b.id]));
         const loose = ungroup(after, [b.id]);

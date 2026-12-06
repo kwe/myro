@@ -739,7 +739,7 @@ export function Editor({
                 next = isPicked
                     ? selection.filter((s) => !picked.includes(s))
                     : [...new Set([...selection, ...picked])];
-            } else if (!isPicked) {
+            } else if (event.altKey || !isPicked) {
                 next = picked;
             }
 

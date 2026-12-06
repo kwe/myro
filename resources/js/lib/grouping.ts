@@ -41,13 +41,14 @@ export function selectedGroup(elements: Elements, ids: string[]): string | null 
  * Groups don't nest: grouping elements that are already grouped merges them into the new group.
  */
 export function group(elements: Elements, ids: string[]): BoardElement[] {
-    const chosen = new Set(withGroups(elements, ids).filter((id) => elements[id]));
-    const shapes = new Set([...chosen].filter((id) => isShape(elements[id])));
-
-    Object.values(elements)
+    const picked = withGroups(elements, ids).filter((id) => elements[id]);
+    const shapes = new Set(picked.filter((id) => isShape(elements[id])));
+    const joining = Object.values(elements)
         .filter(isConnector)
         .filter((c) => shapes.has(c.from) && shapes.has(c.to))
-        .forEach((c) => chosen.add(c.id));
+        .map((c) => c.id);
+    // A joining connector may sit in another group, which then merges in whole rather than losing it.
+    const chosen = new Set(withGroups(elements, [...picked, ...joining]));
 
     if (chosen.size < 2) {
         return [];

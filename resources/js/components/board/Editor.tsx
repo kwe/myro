@@ -14,9 +14,11 @@ import {
     nextZ,
     shape as newShape,
 } from '../../lib/elements';
-import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/geometry';
+import { connectorPath, intersects, normalizeRect, type ConnectorPath, type Point } from '../../lib/geometry';
+import { autoLayout, type LayoutDirection } from '../../lib/layout';
+import { PORTS, nearestPort, portPoint } from '../../lib/routing';
 import type { RemoteCursor } from '../../lib/useBoardSync';
-import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../../types';
+import type { BoardElement, ConnectorElement, Elements, Port, ShapeElement, ShapeKind } from '../../types';
 import { icons } from './icons';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
@@ -36,7 +38,21 @@ type Interaction =
     | { type: 'move'; start: Point; originals: ShapeElement[]; moved: boolean }
     | { type: 'resize'; handle: Handle; start: Point; original: ShapeElement }
     | { type: 'marquee'; start: Point; additive: boolean }
-    | { type: 'connect'; from: string };
+    | { type: 'connect'; from: string; fromPort: Port | null }
+    | { type: 'reconnect'; connector: ConnectorElement; end: 'from' | 'to' };
+
+type ConnectEnd = 'from' | 'to';
+
+/** A connector being drawn or re-attached: one end is fixed, the other follows the pointer and snaps to ports. */
+interface ConnectDraft {
+    anchor: string;
+    anchorPort: Port | null;
+    pointer: Point;
+    target: string | null;
+    targetPort: Port | null;
+}
+
+const PORT_REACH = 24;
 
 interface HistoryEntry {
     before: Record<string, BoardElement | null>;
@@ -106,7 +122,7 @@ export function Editor({
     const [editingId, setEditingId] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-    const [connectDraft, setConnectDraft] = useState<{ from: string; to: Point; target: string | null } | null>(null);
+    const [connectDraft, setConnectDraft] = useState<ConnectDraft | null>(null);
     const interaction = useRef<Interaction | null>(null);
     const spaceDown = useRef(false);
     const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] });
@@ -116,6 +132,10 @@ export function Editor({
 
     const selected = useMemo(() => new Set(selection), [selection]);
     const layers = useMemo(() => layered(elements), [elements]);
+    const paths = useMemo(
+        () => new Map(layers.connectors.map((c) => [c.id, connectorPath(c, elements)])),
+        [layers, elements],
+    );
     const selectedElements = selection.map((id) => elements[id]).filter((e): e is BoardElement => Boolean(e));
 
     const toWorld = useCallback((clientX: number, clientY: number): Point => {
@@ -253,6 +273,19 @@ export function Editor({
         });
     }, [elementsRef]);
 
+    /** Tidies the selected shapes, or the whole board when fewer than two shapes are selected. */
+    const arrange = useCallback(
+        (direction: LayoutDirection) => {
+            const chosen = selection.filter((id) => isShape(elementsRef.current[id]));
+            const moved = autoLayout(elementsRef.current, chosen.length >= 2 ? chosen : null, direction);
+
+            if (moved.length > 0) {
+                commit(moved);
+            }
+        },
+        [commit, elementsRef, selection],
+    );
+
     const zoomBy = useCallback((factor: number, anchor?: Point) => {
         setViewport((vp) => {
             const rect = svgRef.current?.getBoundingClientRect();
@@ -378,6 +411,11 @@ export function Editor({
                 return;
             }
 
+            if (!mod && event.shiftKey && key === 'l') {
+                arrange('right');
+                return;
+            }
+
             if (!mod) {
                 const match = TOOLS.find((t) => t.key === key);
 
@@ -428,17 +466,35 @@ export function Editor({
         setEditingId(null);
     }
 
-    function hitElement(target: EventTarget | null): { id?: string; handle?: Handle; connectFrom?: string } {
+    function hitElement(target: EventTarget | null): {
+        id?: string;
+        handle?: Handle;
+        connectFrom?: string;
+        connectPort?: Port;
+        connectorEnd?: ConnectEnd;
+    } {
         const node = target as Element | null;
         const handle = node?.closest('[data-handle]');
         const connect = node?.closest('[data-connect-from]');
+        const end = node?.closest('[data-connector-end]');
         const element = node?.closest('[data-id]');
 
         return {
             handle: (handle?.getAttribute('data-handle') as Handle | null) ?? undefined,
             connectFrom: connect?.getAttribute('data-connect-from') ?? undefined,
+            connectPort: (connect?.getAttribute('data-connect-port') as Port | null) ?? undefined,
+            connectorEnd: (end?.getAttribute('data-connector-end') as ConnectEnd | null) ?? undefined,
             id: element?.getAttribute('data-id') ?? undefined,
         };
+    }
+
+    /** Where a dragged connector end would land: the shape under the pointer and, if close enough, one of its ports. */
+    function dropTarget(event: { clientX: number; clientY: number }, world: Point, except: string) {
+        const target = shapeAt(event.clientX, event.clientY, except);
+        const shape = target ? elementsRef.current[target] : undefined;
+        const targetPort = isShape(shape) ? nearestPort(shape, world, PORT_REACH / viewportRef.current.zoom) : null;
+
+        return { target, targetPort };
     }
 
     function shapeAt(clientX: number, clientY: number, except?: string): string | null {
@@ -490,10 +546,27 @@ export function Editor({
             return;
         }
 
+        const selectedConnector = selection.length === 1 ? elementsRef.current[selection[0]] : undefined;
+
+        if (hit.connectorEnd && isConnector(selectedConnector)) {
+            const end = hit.connectorEnd;
+            const fixed = end === 'from' ? 'to' : 'from';
+            interaction.current = { type: 'reconnect', connector: selectedConnector, end };
+            setConnectDraft({
+                anchor: selectedConnector[fixed],
+                anchorPort: (fixed === 'from' ? selectedConnector.fromPort : selectedConnector.toPort) ?? null,
+                pointer: world,
+                target: null,
+                targetPort: null,
+            });
+            return;
+        }
+
         if (hit.connectFrom || (tool === 'connector' && hit.id && isShape(elementsRef.current[hit.id]))) {
             const from = hit.connectFrom ?? hit.id!;
-            interaction.current = { type: 'connect', from };
-            setConnectDraft({ from, to: world, target: null });
+            const fromPort = hit.connectPort ?? null;
+            interaction.current = { type: 'connect', from, fromPort };
+            setConnectDraft({ anchor: from, anchorPort: fromPort, pointer: world, target: null, targetPort: null });
             return;
         }
 
@@ -611,11 +684,10 @@ export function Editor({
                 setMarquee(normalizeRect(current.start, world));
                 break;
             case 'connect':
-                setConnectDraft({
-                    from: current.from,
-                    to: world,
-                    target: shapeAt(event.clientX, event.clientY, current.from),
-                });
+            case 'reconnect':
+                setConnectDraft(
+                    (draft) => draft && { ...draft, pointer: world, ...dropTarget(event, world, draft.anchor) },
+                );
                 break;
         }
     }
@@ -676,11 +748,27 @@ export function Editor({
             setMarquee(null);
         }
 
-        if (current.type === 'connect') {
-            const target = shapeAt(event.clientX, event.clientY, current.from);
+        if (current.type === 'reconnect') {
+            const { connector, end } = current;
+            const fixed = end === 'from' ? connector.to : connector.from;
+            const { target, targetPort } = dropTarget(event, world, fixed);
 
             if (target) {
-                const created = newConnector(current.from, target);
+                commit([
+                    end === 'from'
+                        ? { ...connector, from: target, fromPort: targetPort }
+                        : { ...connector, to: target, toPort: targetPort },
+                ]);
+            }
+
+            setConnectDraft(null);
+        }
+
+        if (current.type === 'connect') {
+            const { target, targetPort } = dropTarget(event, world, current.from);
+
+            if (target) {
+                const created = newConnector(current.from, target, { fromPort: current.fromPort, toPort: targetPort });
                 commit([created]);
                 onSelectionChange([created.id]);
             } else if (tool !== 'connector') {
@@ -695,7 +783,7 @@ export function Editor({
                         x: snap(world.x - from.w / 2),
                         y: snap(world.y - from.h / 2),
                     };
-                    const created = newConnector(from.id, placed.id);
+                    const created = newConnector(from.id, placed.id, { fromPort: current.fromPort });
                     commit([placed, created]);
                     onSelectionChange([placed.id]);
                 }
@@ -850,7 +938,7 @@ export function Editor({
                         <ConnectorView
                             key={c.id}
                             connector={c}
-                            elements={elements}
+                            path={paths.get(c.id) ?? null}
                             selected={selected.has(c.id)}
                             editing={editingId === c.id}
                             commentCount={commentCounts[c.id] ?? 0}
@@ -867,13 +955,10 @@ export function Editor({
                         />
                     ))}
 
-                    {connectDraft && (
-                        <DraftConnector
-                            elements={elements}
-                            from={connectDraft.from}
-                            to={connectDraft.to}
-                            target={connectDraft.target}
-                        />
+                    {connectDraft && <DraftConnector elements={elements} draft={connectDraft} zoom={viewport.zoom} />}
+
+                    {isConnector(single) && !editingId && !connectDraft && paths.get(single.id) && (
+                        <ConnectorEnds path={paths.get(single.id)!} zoom={viewport.zoom} />
                     )}
 
                     {singleShape && !editingId && (
@@ -925,7 +1010,7 @@ export function Editor({
             {editing && (
                 <TextEditor
                     element={editing}
-                    elements={elements}
+                    path={editing.type === 'connector' ? (paths.get(editing.id) ?? null) : null}
                     viewport={viewport}
                     value={draft}
                     onChange={setDraft}
@@ -953,6 +1038,7 @@ export function Editor({
                     onChange={(updated) => commit(updated)}
                     onDelete={deleteSelection}
                     onDuplicate={() => duplicate(selectedElements)}
+                    onArrange={arrange}
                     onComment={onComment}
                     canComment={selectedElements.length === 1}
                 />
@@ -983,6 +1069,23 @@ export function Editor({
                 </button>
                 <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={() => zoomBy(1.2)}>
                     +
+                </button>
+                <span className="mx-1 h-5 w-px bg-slate-200" />
+                <button
+                    type="button"
+                    title="Auto-layout left to right (⇧L). Arranges the selection, or the whole board."
+                    className="rounded-lg p-1.5 hover:bg-slate-100"
+                    onClick={() => arrange('right')}
+                >
+                    {icons.layoutRight}
+                </button>
+                <button
+                    type="button"
+                    title="Auto-layout top to bottom. Arranges the selection, or the whole board."
+                    className="rounded-lg p-1.5 hover:bg-slate-100"
+                    onClick={() => arrange('down')}
+                >
+                    {icons.layoutDown}
                 </button>
                 <span className="mx-1 h-5 w-px bg-slate-200" />
                 <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={exportSvg}>
@@ -1080,25 +1183,22 @@ function markerColor(color: string): string {
 
 function ConnectorView({
     connector,
-    elements,
+    path,
     selected,
     editing,
     commentCount,
 }: {
     connector: ConnectorElement;
-    elements: Elements;
+    path: ConnectorPath | null;
     selected: boolean;
     editing: boolean;
     commentCount: number;
 }) {
-    const from = elements[connector.from];
-    const to = elements[connector.to];
-
-    if (!isShape(from) || !isShape(to)) {
+    if (!path) {
         return null;
     }
 
-    const { d, mid } = connectorPath(connector, from, to);
+    const { d, mid } = path;
     const color = markerColor(connector.stroke);
 
     return (
@@ -1135,52 +1235,92 @@ function ConnectorView({
     );
 }
 
-function DraftConnector({
-    elements,
-    from,
-    to,
-    target,
-}: {
-    elements: Elements;
-    from: string;
-    to: Point;
-    target: string | null;
-}) {
-    const source = elements[from];
-    const destination = target ? elements[target] : undefined;
+function DraftConnector({ elements, draft, zoom }: { elements: Elements; draft: ConnectDraft; zoom: number }) {
+    const anchor = elements[draft.anchor];
+    const target = draft.target ? elements[draft.target] : undefined;
 
-    if (!isShape(source)) {
+    if (!isShape(anchor)) {
         return null;
     }
 
-    const start = { x: source.x + source.w / 2, y: source.y + source.h / 2 };
+    const start = draft.anchorPort
+        ? portPoint(anchor, draft.anchorPort)
+        : { x: anchor.x + anchor.w / 2, y: anchor.y + anchor.h / 2 };
+    const end = isShape(target) && draft.targetPort ? portPoint(target, draft.targetPort) : draft.pointer;
 
     return (
         <g pointerEvents="none" data-export="skip">
-            {isShape(destination) && (
-                <rect
-                    x={destination.x - 4}
-                    y={destination.y - 4}
-                    width={destination.w + 8}
-                    height={destination.h + 8}
-                    rx={6}
-                    fill="none"
-                    stroke="#6366f1"
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                />
+            {isShape(target) && (
+                <>
+                    <rect
+                        x={target.x - 4}
+                        y={target.y - 4}
+                        width={target.w + 8}
+                        height={target.h + 8}
+                        rx={6}
+                        fill="none"
+                        stroke="#6366f1"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                    />
+                    {PORTS.map((port) => {
+                        const p = portPoint(target, port);
+                        const snapped = port === draft.targetPort;
+
+                        return (
+                            <circle
+                                key={port}
+                                data-port={port}
+                                cx={p.x}
+                                cy={p.y}
+                                r={(snapped ? 7 : 5) / zoom}
+                                fill={snapped ? '#6366f1' : '#fff'}
+                                stroke="#6366f1"
+                                strokeWidth={1.5}
+                                vectorEffect="non-scaling-stroke"
+                            />
+                        );
+                    })}
+                </>
             )}
             <line
                 x1={start.x}
                 y1={start.y}
-                x2={to.x}
-                y2={to.y}
+                x2={end.x}
+                y2={end.y}
                 stroke="#6366f1"
                 strokeWidth={2}
                 strokeDasharray="5 4"
                 vectorEffect="non-scaling-stroke"
                 markerEnd="url(#arrow-end-6366f1)"
             />
+        </g>
+    );
+}
+
+/** Handles on a selected connector's ends: drag one onto another shape or port to re-attach it. */
+function ConnectorEnds({ path, zoom }: { path: ConnectorPath; zoom: number }) {
+    const ends: [ConnectEnd, Point][] = [
+        ['from', path.start],
+        ['to', path.end],
+    ];
+
+    return (
+        <g data-export="skip">
+            {ends.map(([end, p]) => (
+                <g key={end} data-connector-end={end} className="cursor-move">
+                    <circle cx={p.x} cy={p.y} r={11 / zoom} fill="transparent" />
+                    <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r={5 / zoom}
+                        fill="#fff"
+                        stroke="#6366f1"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                    />
+                </g>
+            ))}
         </g>
     );
 }
@@ -1194,11 +1334,11 @@ function SelectionHandles({ shape, zoom, showConnect }: { shape: ShapeElement; z
         ['se', shape.x + shape.w, shape.y + shape.h],
     ];
     const offset = 22 / zoom;
-    const dots: [number, number][] = [
-        [shape.x + shape.w / 2, shape.y - offset],
-        [shape.x + shape.w + offset, shape.y + shape.h / 2],
-        [shape.x + shape.w / 2, shape.y + shape.h + offset],
-        [shape.x - offset, shape.y + shape.h / 2],
+    const dots: [Port, number, number][] = [
+        ['top', shape.x + shape.w / 2, shape.y - offset],
+        ['right', shape.x + shape.w + offset, shape.y + shape.h / 2],
+        ['bottom', shape.x + shape.w / 2, shape.y + shape.h + offset],
+        ['left', shape.x - offset, shape.y + shape.h / 2],
     ];
 
     return (
@@ -1219,8 +1359,8 @@ function SelectionHandles({ shape, zoom, showConnect }: { shape: ShapeElement; z
                 />
             ))}
             {showConnect &&
-                dots.map(([x, y], i) => (
-                    <g key={i} data-connect-from={shape.id} className="cursor-crosshair">
+                dots.map(([port, x, y]) => (
+                    <g key={port} data-connect-from={shape.id} data-connect-port={port} className="cursor-crosshair">
                         <circle cx={x} cy={y} r={11 / zoom} fill="transparent" />
                         <circle
                             cx={x}
@@ -1239,14 +1379,14 @@ function SelectionHandles({ shape, zoom, showConnect }: { shape: ShapeElement; z
 
 function TextEditor({
     element,
-    elements,
+    path,
     viewport,
     value,
     onChange,
     onDone,
 }: {
     element: BoardElement;
-    elements: Elements;
+    path: ConnectorPath | null;
     viewport: Viewport;
     value: string;
     onChange: (value: string) => void;
@@ -1276,14 +1416,11 @@ function TextEditor({
         box = { x: element.x + area.x, y: element.y + area.y, w: area.w, h: Math.max(area.h, 28) };
         fontSize = element.fontSize;
     } else {
-        const from = elements[element.from];
-        const to = elements[element.to];
-
-        if (!isShape(from) || !isShape(to)) {
+        if (!path) {
             return null;
         }
 
-        const { mid } = connectorPath(element, from, to);
+        const { mid } = path;
         box = { x: mid.x - 80, y: mid.y - 14, w: 160, h: 28 };
     }
 

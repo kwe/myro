@@ -58,6 +58,10 @@ struct Connector {
     dashed: bool,
     arrow: Arrow,
     routing: Routing,
+    #[serde(default, rename = "fromPort")]
+    from_port: Option<Port>,
+    #[serde(default, rename = "toPort")]
+    to_port: Option<Port>,
     z: f64,
 }
 
@@ -74,6 +78,16 @@ enum Arrow {
 enum Routing {
     Straight,
     Elbow,
+    Smart,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Port {
+    Top,
+    Right,
+    Bottom,
+    Left,
 }
 
 // The global ConvertEmptyStringsToNull middleware turns a blank label or text into null before we see it.
@@ -189,6 +203,26 @@ mod tests {
         });
 
         assert!(validated(HashMap::from([("c".to_string(), connector)])).is_ok());
+    }
+
+    #[test]
+    fn accepts_smart_routing_with_pinned_ports() {
+        let connector = json!({
+            "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
+            "dashed": false, "arrow": "end", "routing": "smart", "fromPort": "right", "toPort": null, "z": 1
+        });
+
+        assert!(validated(HashMap::from([("c".to_string(), connector)])).is_ok());
+    }
+
+    #[test]
+    fn rejects_an_unknown_port() {
+        let connector = json!({
+            "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
+            "dashed": false, "arrow": "end", "routing": "smart", "toPort": "middle", "z": 1
+        });
+
+        assert!(validated(HashMap::from([("c".to_string(), connector)])).is_err());
     }
 
     #[test]

@@ -131,4 +131,20 @@ export const icons = {
             <path d="M20 9H10a6 6 0 000 12h3" />
         </Icon>
     ),
+    layoutRight: (
+        <Icon>
+            <rect x="2" y="9" width="6" height="6" rx="1" />
+            <rect x="16" y="3" width="6" height="6" rx="1" />
+            <rect x="16" y="15" width="6" height="6" rx="1" />
+            <path d="M8 12h4v-6h4M12 12v6h4" />
+        </Icon>
+    ),
+    layoutDown: (
+        <Icon>
+            <rect x="9" y="2" width="6" height="6" rx="1" />
+            <rect x="3" y="16" width="6" height="6" rx="1" />
+            <rect x="15" y="16" width="6" height="6" rx="1" />
+            <path d="M12 8v4H6v4M12 12h6v4" />
+        </Icon>
+    ),
 };

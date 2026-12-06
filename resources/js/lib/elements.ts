@@ -83,7 +83,7 @@ export function connector(from: string, to: string, overrides: Partial<Connector
         stroke: '#4b5563',
         dashed: false,
         arrow: 'end',
-        routing: 'straight',
+        routing: 'smart',
         z: nextZ(),
         ...overrides,
     };

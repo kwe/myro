@@ -40,7 +40,10 @@ export interface ShapeElement {
 }
 
 export type ArrowStyle = 'end' | 'both' | 'none';
-export type Routing = 'straight' | 'elbow';
+export type Routing = 'straight' | 'elbow' | 'smart';
+
+/** The side of a shape a connector is pinned to; without one it picks the best side itself. */
+export type Port = 'top' | 'right' | 'bottom' | 'left';
 
 export interface ConnectorElement {
     id: string;
@@ -52,6 +55,8 @@ export interface ConnectorElement {
     dashed: boolean;
     arrow: ArrowStyle;
     routing: Routing;
+    fromPort?: Port | null;
+    toPort?: Port | null;
     z: number;
 }
 

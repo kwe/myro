@@ -178,10 +178,38 @@ export function routeOrthogonal(
         inflate(to, endClearance),
         ...obstacles.map((o) => inflate(o, CLEARANCE)),
     ];
-    let best: Route | null = null;
 
-    const starts = fromPort ? [fromPort] : facingPorts(from, to);
-    const ends = toPort ? [toPort] : facingPorts(to, from);
+    const facingFrom = facingPorts(from, to);
+    const facingTo = facingPorts(to, from);
+    const best =
+        bestRoute(from, to, fromPort ? [fromPort] : facingFrom, toPort ? [toPort] : facingTo, endClearance, blocked) ??
+        // Both facing sides are boxed in: try every side before giving up on avoiding obstacles.
+        bestRoute(
+            from,
+            to,
+            fromPort ? [fromPort] : withRest(facingFrom),
+            toPort ? [toPort] : withRest(facingTo),
+            endClearance,
+            blocked,
+        );
+
+    return best ? simplify(best.points) : null;
+}
+
+function withRest(ports: Port[]): Port[] {
+    return [...ports, ...PORTS.filter((port) => !ports.includes(port))];
+}
+
+/** The cheapest route over the given ports, where each step down either list costs a little extra. */
+function bestRoute(
+    from: Rect,
+    to: Rect,
+    starts: Port[],
+    ends: Port[],
+    endClearance: number,
+    blocked: Rect[],
+): Route | null {
+    let best: Route | null = null;
 
     starts.forEach((start, i) =>
         ends.forEach((end, j) => {
@@ -194,7 +222,7 @@ export function routeOrthogonal(
         }),
     );
 
-    return best ? simplify((best as Route).points) : null;
+    return best;
 }
 
 class Heap {

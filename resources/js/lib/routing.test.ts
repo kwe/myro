@@ -108,3 +108,18 @@ describe('labelPoint', () => {
         expect(labelPoint(points)).toEqual({ x: 100, y: 40 });
     });
 });
+
+describe('routeOrthogonal fallback', () => {
+    it('leaves through a far side when both facing sides are boxed in', () => {
+        const from = box(0, 0);
+        const to = box(400, 0);
+        const right = box(110, -40, 20, 140);
+        const below = box(-40, 70, 180, 20);
+        const points = routeOrthogonal(from, to, [right, below])!;
+
+        expect(points).not.toBeNull();
+        expect(points[0]).toEqual({ x: 50, y: 0 });
+        expect(crosses(points, right)).toBe(false);
+        expect(crosses(points, below)).toBe(false);
+    });
+});

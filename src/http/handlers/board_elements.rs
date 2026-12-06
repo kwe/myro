@@ -11,6 +11,7 @@ use crate::support::elements;
 #[validate(authenticated)]
 pub struct ElementChanges {
     #[serde(default)]
+    #[validate(max_items(2000))]
     pub upserts: HashMap<String, Value>,
     #[serde(default)]
     #[validate(max_items(500), each(max_length(64)))]

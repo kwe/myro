@@ -173,6 +173,13 @@ async fn malformed_elements_are_rejected(app: Application) -> laravel::Result<()
             .assert_invalid(&["elements.s"]);
     }
 
+    let too_many: Vec<String> = (0..501).map(|i| format!("e{i}")).collect();
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "deletes": too_many }))
+        .await
+        .assert_invalid(&["deletes"]);
+
     let board = Board::find_or_fail(board.id).await?;
     assert!(board.elements.get("bad").is_none());
     assert!(board.elements.get("s").is_none());

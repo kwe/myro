@@ -11,9 +11,10 @@ enum Element {
 
 #[derive(Deserialize)]
 #[allow(dead_code)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Shape {
     id: String,
+    r#type: String,
     kind: ShapeKind,
     x: f64,
     y: f64,
@@ -45,8 +46,10 @@ enum ShapeKind {
 
 #[derive(Deserialize)]
 #[allow(dead_code)]
+#[serde(deny_unknown_fields)]
 struct Connector {
     id: String,
+    r#type: String,
     from: String,
     to: String,
     #[serde(deserialize_with = "null_as_empty")]
@@ -78,6 +81,14 @@ fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+const MAX_COORDINATE: f64 = 10_000_000.0;
+const MAX_SIZE: f64 = 100_000.0;
+const MAX_TEXT: usize = 5_000;
+
+fn too_long(values: &[&str]) -> bool {
+    values.iter().any(|value| value.len() > 64)
+}
+
 impl Element {
     // Dispatch on `type` by hand: serde's internally tagged enums can't read numbers under serde_json's arbitrary_precision...
     fn parse(value: &Value) -> Option<Self> {
@@ -102,10 +113,33 @@ impl Element {
         }
     }
 
-    fn is_sized(&self) -> bool {
+    /// Why the element's values would break the canvas for everyone, if they would...
+    fn problem(&self) -> Option<&'static str> {
         match self {
-            Element::Shape(shape) => shape.w > 0.0 && shape.h > 0.0,
-            Element::Connector(_) => true,
+            Element::Shape(shape) => {
+                if !(shape.w > 0.0 && shape.h > 0.0) {
+                    Some("Shapes must have a positive width and height.")
+                } else if shape.w > MAX_SIZE || shape.h > MAX_SIZE {
+                    Some("This shape is too large.")
+                } else if shape.x.abs() > MAX_COORDINATE || shape.y.abs() > MAX_COORDINATE {
+                    Some("This shape is too far from the rest of the board.")
+                } else if !(1.0..=500.0).contains(&shape.font_size) {
+                    Some("The font size must be between 1 and 500.")
+                } else if shape.text.chars().count() > MAX_TEXT || too_long(&[&shape.fill, &shape.stroke]) {
+                    Some("This shape's text or colours are too long.")
+                } else {
+                    None
+                }
+            }
+            Element::Connector(connector) => {
+                if connector.label.chars().count() > MAX_TEXT
+                    || too_long(&[&connector.from, &connector.to, &connector.stroke])
+                {
+                    Some("This connector's label, ends or colour are too long.")
+                } else {
+                    None
+                }
+            }
         }
     }
 }
@@ -127,8 +161,8 @@ pub fn validated(elements: HashMap<String, Value>) -> Result<Value, (String, &'s
             return Err((key, "The element's id must match its key."));
         }
 
-        if !element.is_sized() {
-            return Err((key, "Shapes must have a positive width and height."));
+        if let Some(problem) = element.problem() {
+            return Err((key, problem));
         }
 
         let field = element.text_field();
@@ -166,5 +200,34 @@ mod tests {
 
         let elements = validated(HashMap::from([("c".to_string(), connector)])).unwrap();
         assert_eq!(elements["c"]["label"], "");
+    }
+
+    fn sticky() -> Value {
+        json!({
+            "id": "s", "type": "shape", "kind": "sticky", "x": 0, "y": 0, "w": 170, "h": 150,
+            "text": "hi", "fill": "#fef08a", "stroke": "#1f2937", "fontSize": 15, "z": 1
+        })
+    }
+
+    fn check(element: Value) -> Result<Value, (String, &'static str)> {
+        validated(HashMap::from([("s".to_string(), element)]))
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_out_of_range_values() {
+        assert!(check(sticky()).is_ok());
+
+        for (field, value) in [
+            ("junk", json!("x")),
+            ("x", json!(1e300)),
+            ("w", json!(1e9)),
+            ("fontSize", json!(0)),
+            ("fill", json!("#".repeat(65))),
+            ("text", json!("a".repeat(5_001))),
+        ] {
+            let mut element = sticky();
+            element[field] = value;
+            assert!(check(element).is_err(), "{field} should be rejected");
+        }
     }
 }

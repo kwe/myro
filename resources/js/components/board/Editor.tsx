@@ -369,7 +369,12 @@ export function Editor({
                 const step = event.shiftKey ? GRID * 5 : GRID;
                 const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
                 const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
-                commit(movableShapes(selection).map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
+                const shapes = movableShapes(selection);
+
+                if (shapes.length > 0) {
+                    commit(shapes.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
+                }
+
                 return;
             }
 
@@ -999,6 +1004,9 @@ export function Editor({
 }
 
 const EXPORTED_STYLES = [
+    'box-sizing',
+    'flex-direction',
+    'font-style',
     'display',
     'align-items',
     'justify-content',

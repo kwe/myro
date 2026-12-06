@@ -14,6 +14,20 @@ function socketId(): string | undefined {
     }
 }
 
+export class HttpError extends Error {
+    constructor(
+        public status: number,
+        public errors: Record<string, string[]> = {},
+    ) {
+        super(`Request failed with ${status}`);
+    }
+
+    /** Network failures and server errors may pass on a retry; other client errors never will. */
+    get retryable(): boolean {
+        return this.status >= 500 || this.status === 429;
+    }
+}
+
 export async function sendJson(method: string, url: string, body: unknown, keepalive = false): Promise<Response> {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -36,7 +50,9 @@ export async function sendJson(method: string, url: string, body: unknown, keepa
     });
 
     if (!response.ok) {
-        throw new Error(`Request failed with ${response.status}`);
+        const body = response.status === 422 ? await response.json().catch(() => ({})) : {};
+
+        throw new HttpError(response.status, body.errors ?? {});
     }
 
     return response;

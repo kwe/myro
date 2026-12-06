@@ -90,7 +90,7 @@ export default function Index({ boards }: Props) {
                                 <button
                                     type="button"
                                     onClick={() => destroy(board)}
-                                    className="absolute top-3 right-3 text-xs text-slate-400 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-red-600 focus:opacity-100"
+                                    className="absolute top-3 right-3 text-xs text-slate-400 opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 group-hover:opacity-100 hover:text-red-600 focus:opacity-100"
                                 >
                                     Delete
                                 </button>

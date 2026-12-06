@@ -97,13 +97,31 @@ export function isConnector(element: BoardElement | undefined): element is Conne
     return element?.type === 'connector';
 }
 
+/** Whether a value from the wire looks enough like an element to render without crashing. */
+export function isBoardElement(value: unknown): value is BoardElement {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+
+    const element = value as Record<string, unknown>;
+    const numbers = (...keys: string[]) => keys.every((key) => Number.isFinite(element[key]));
+
+    if (typeof element.id !== 'string' || !numbers('z')) {
+        return false;
+    }
+
+    return element.type === 'connector'
+        ? typeof element.from === 'string' && typeof element.to === 'string'
+        : element.type === 'shape' && numbers('x', 'y', 'w', 'h');
+}
+
 export function layered(elements: Elements): {
     frames: ShapeElement[];
     connectors: ConnectorElement[];
     shapes: ShapeElement[];
 } {
     const all = Object.values(elements)
-        .filter((e): e is BoardElement => typeof e === 'object' && e !== null && typeof e.id === 'string')
+        .filter(isBoardElement)
         .sort((a, b) => a.z - b.z);
 
     return {

@@ -15,6 +15,7 @@ pub struct NewBoard {
     #[validate(required, max_length(120))]
     pub name: String,
     #[serde(default)]
+    #[validate(max_items(2000))]
     pub elements: HashMap<String, Value>,
 }
 

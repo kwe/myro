@@ -7,7 +7,7 @@ import { visitBoards } from '../../components/dashboard/filters';
 import { Sidebar } from '../../components/dashboard/Sidebar';
 import { TEMPLATES, type Template } from '../../lib/templates';
 import { AppLayout } from '../../layouts/AppLayout';
-import type { BoardFilters, DashboardBoard, Folder } from '../../types';
+import type { BoardFilters, DashboardBoard, Folder, ShapeElement } from '../../types';
 
 interface Props {
     boards: DashboardBoard[];
@@ -176,7 +176,9 @@ function EmptyState({ filters }: { filters: BoardFilters }) {
 }
 
 function TemplatePreview({ template }: { template: Template }) {
-    const elements = Object.values(template.build()).filter((e) => e.type === 'shape');
+    const elements = Object.values(template.build()).filter(
+        (e): e is ShapeElement => e.type === 'shape' && e.kind !== 'text',
+    );
 
     if (elements.length === 0) {
         return (

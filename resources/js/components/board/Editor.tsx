@@ -18,11 +18,13 @@ import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/
 import type { RemoteCursor } from '../../lib/useBoardSync';
 import type { UndoHistory } from '../../lib/useUndoHistory';
 import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../../types';
+import { iconShape } from '../../lib/shapeLibraries';
 import { icons } from './icons';
+import { ICON_DRAG_TYPE, LibraryPanel } from './LibraryPanel';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
 
-export type Tool = 'select' | 'hand' | 'connector' | ShapeKind;
+export type Tool = 'select' | 'hand' | 'connector' | Exclude<ShapeKind, 'icon'>;
 
 interface Viewport {
     x: number;
@@ -103,6 +105,7 @@ export function Editor({
     const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
     const viewportRef = useRef(viewport);
     const [tool, setTool] = useState<Tool>('select');
+    const [libraryOpen, setLibraryOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -236,6 +239,11 @@ export function Editor({
                 return;
             }
 
+            // Leave Space and Enter to activate a focused button, such as a library tile.
+            if ((event.key === ' ' || event.key === 'Enter') && target.closest('button')) {
+                return;
+            }
+
             const mod = event.metaKey || event.ctrlKey;
             const key = event.key.toLowerCase();
 
@@ -316,6 +324,11 @@ export function Editor({
                     commit(shapes.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
                 }
 
+                return;
+            }
+
+            if (!mod && !event.shiftKey && key === 'l') {
+                setLibraryOpen((open) => !open);
                 return;
             }
 
@@ -677,6 +690,27 @@ export function Editor({
         });
     }
 
+    function placeIcon(key: string, at?: Point) {
+        const rect = svgRef.current?.getBoundingClientRect();
+        const target =
+            at ?? toWorld((rect?.left ?? 0) + (rect?.width ?? 0) / 2, (rect?.top ?? 0) + (rect?.height ?? 0) / 2);
+        const created = iconShape(key, 0, 0);
+        const placed = { ...created, x: snap(target.x - created.w / 2), y: snap(target.y - created.h / 2) };
+
+        commit([placed]);
+        onSelectionChange([placed.id]);
+        setTool('select');
+    }
+
+    function onDrop(event: React.DragEvent<SVGSVGElement>) {
+        const key = event.dataTransfer.getData(ICON_DRAG_TYPE);
+
+        if (key) {
+            event.preventDefault();
+            placeIcon(key, toWorld(event.clientX, event.clientY));
+        }
+    }
+
     function exportSvg() {
         const svg = svgRef.current;
         const box = bounds(Object.values(elementsRef.current).filter(isShape));
@@ -715,6 +749,13 @@ export function Editor({
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onDoubleClick={onDoubleClick}
+                onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes(ICON_DRAG_TYPE)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'copy';
+                    }
+                }}
+                onDrop={onDrop}
             >
                 <defs>
                     <pattern
@@ -895,7 +936,24 @@ export function Editor({
                         </button>
                     ),
                 )}
+                {!readOnly && (
+                    <>
+                        <span className="mx-1.5 my-0.5 h-px bg-slate-200" />
+                        <button
+                            type="button"
+                            title="Shape libraries: AWS, Google Cloud, Azure, Kubernetes (L)"
+                            onClick={() => setLibraryOpen((open) => !open)}
+                            className={`rounded-lg p-2 ${libraryOpen ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                            {icons.library}
+                        </button>
+                    </>
+                )}
             </div>
+
+            {!readOnly && libraryOpen && (
+                <LibraryPanel onPick={(key) => placeIcon(key)} onClose={() => setLibraryOpen(false)} />
+            )}
 
             {readOnly && onComment && selectedElements.length === 1 && (
                 <div

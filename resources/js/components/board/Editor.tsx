@@ -14,6 +14,7 @@ import {
     nextZ,
     shape as newShape,
 } from '../../lib/elements';
+import { exportBoard, type ExportFormat } from '../../lib/exporting';
 import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/geometry';
 import type { RemoteCursor } from '../../lib/useBoardSync';
 import type { UndoHistory } from '../../lib/useUndoHistory';
@@ -22,6 +23,7 @@ import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind 
 import { iconShape } from '../../lib/shapeLibraries';
 import { icons } from './icons';
 import { ICON_DRAG_TYPE, LibraryPanel } from './LibraryPanel';
+import { ImportDialog } from './ImportDialog';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
 
@@ -37,6 +39,9 @@ type Interaction =
     | { type: 'connect'; from: string };
 
 interface Props {
+    /** Needed to import; left out on read-only pages that can't. */
+    boardId?: number;
+    boardName: string;
     elements: Elements;
     elementsRef: { current: Elements };
     change: (upserts: BoardElement[], deletes?: string[], persist?: boolean) => void;
@@ -78,6 +83,12 @@ const TOOLS: { tool: Tool; label: string; key: string }[] = [
     { tool: 'connector', label: 'Connector (C)', key: 'c' },
 ];
 
+const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
+    { format: 'png', label: 'PNG image' },
+    { format: 'svg', label: 'SVG vector' },
+    { format: 'pdf', label: 'PDF document' },
+];
+
 const MARKER_COLORS = [
     '#1f2937',
     '#4b5563',
@@ -92,6 +103,8 @@ const MARKER_COLORS = [
 ];
 
 export function Editor({
+    boardId,
+    boardName,
     elements,
     elementsRef,
     change,
@@ -125,6 +138,8 @@ export function Editor({
     const interaction = useRef<Interaction | null>(null);
     const spaceDown = useRef(false);
     const clipboard = useRef<BoardElement[]>([]);
+    const [exportOpen, setExportOpen] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
 
     viewportRef.current = viewport;
     onNavigateRef.current = onNavigate;
@@ -185,8 +200,7 @@ export function Editor({
         [commit, onSelectionChange],
     );
 
-    const fitToContent = useCallback(() => {
-        const box = bounds(Object.values(elementsRef.current).filter(isShape));
+    const fitTo = useCallback((box: { x: number; y: number; w: number; h: number } | null) => {
         const rect = svgRef.current?.getBoundingClientRect();
 
         if (!box || !rect) {
@@ -205,7 +219,12 @@ export function Editor({
             x: rect.width / 2 - (box.x + box.w / 2) * zoom,
             y: rect.height / 2 - (box.y + box.h / 2) * zoom,
         });
-    }, [elementsRef]);
+    }, []);
+
+    const fitToContent = useCallback(
+        () => fitTo(bounds(Object.values(elementsRef.current).filter(isShape))),
+        [elementsRef, fitTo],
+    );
 
     const navigated = useCallback(() => {
         cancelAnimationFrame(animation.current ?? 0);
@@ -804,28 +823,45 @@ export function Editor({
         }
     }
 
-    function exportSvg() {
-        const svg = svgRef.current;
+    async function exportAs(format: ExportFormat) {
         const box = bounds(Object.values(elementsRef.current).filter(isShape));
+        setExportOpen(false);
 
-        if (!svg || !box) {
+        if (svgRef.current && box) {
+            await exportBoard(svgRef.current, box, format, boardName);
+        }
+    }
+
+    /** Adds an imported diagram beside what's already on the board, with fresh IDs, as one undoable change. */
+    function placeImported(imported: Elements) {
+        const list = Object.values(imported).sort((a, b) => a.z - b.z);
+        const box = bounds(list.filter(isShape));
+        const existing = bounds(Object.values(elementsRef.current).filter(isShape));
+        const rect = svgRef.current?.getBoundingClientRect();
+
+        if (!box || !rect) {
             return;
         }
 
-        const clone = svg.cloneNode(true) as SVGSVGElement;
-        inlineTextStyles(svg, clone);
-        const content = clone.querySelector('[data-layer="content"]');
-        clone.querySelectorAll('[data-export="skip"]').forEach((node) => node.remove());
-        content?.setAttribute('transform', '');
-        clone.setAttribute('viewBox', `${box.x - 40} ${box.y - 60} ${box.w + 80} ${box.h + 120}`);
-        clone.setAttribute('width', String(box.w + 80));
-        clone.setAttribute('height', String(box.h + 120));
-        const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'myro-board.svg';
-        link.click();
-        URL.revokeObjectURL(link.href);
+        const middle = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const target = existing
+            ? { x: existing.x + existing.w + 160, y: existing.y }
+            : { x: middle.x - box.w / 2, y: middle.y - box.h / 2 };
+        const dx = snap(target.x - box.x);
+        const dy = snap(target.y - box.y);
+        const ids = new Map(list.map((element) => [element.id, newId()]));
+        const placed = list.map((element): BoardElement => {
+            const id = ids.get(element.id) as string;
+
+            return element.type === 'shape'
+                ? { ...element, id, x: element.x + dx, y: element.y + dy, z: nextZ() }
+                : { ...element, id, from: ids.get(element.from) ?? '', to: ids.get(element.to) ?? '', z: nextZ() };
+        });
+
+        commit(placed);
+        onSelectionChange(placed.map((element) => element.id));
+        setImportOpen(false);
+        fitTo({ x: box.x + dx, y: box.y + dy, w: box.w, h: box.h });
     }
 
     const editing = editingId ? elements[editingId] : undefined;
@@ -1150,10 +1186,44 @@ export function Editor({
                     +
                 </button>
                 <span className="mx-1 h-5 w-px bg-slate-200" />
-                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={exportSvg}>
-                    Export SVG
-                </button>
+                {!readOnly && boardId !== undefined && (
+                    <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                        onClick={() => setImportOpen(true)}
+                    >
+                        Import
+                    </button>
+                )}
+                <div className="relative">
+                    <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                        onClick={() => setExportOpen((open) => !open)}
+                        aria-expanded={exportOpen}
+                    >
+                        Export
+                    </button>
+                    {exportOpen && (
+                        <div className="absolute right-0 bottom-full mb-2 w-40 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                            {EXPORT_FORMATS.map(({ format, label }) => (
+                                <button
+                                    key={format}
+                                    type="button"
+                                    className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-100"
+                                    onClick={() => void exportAs(format)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
             </div>
+
+            {importOpen && !readOnly && boardId !== undefined && (
+                <ImportDialog boardId={boardId} onImport={placeImported} onClose={() => setImportOpen(false)} />
+            )}
 
             {Object.keys(elements).length === 0 && !presenting && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -1166,55 +1236,6 @@ export function Editor({
             )}
         </div>
     );
-}
-
-const EXPORTED_STYLES = [
-    'box-sizing',
-    'flex-direction',
-    'font-style',
-    'display',
-    'align-items',
-    'justify-content',
-    'width',
-    'height',
-    'overflow',
-    'white-space',
-    'overflow-wrap',
-    'word-break',
-    'text-align',
-    'font-family',
-    'font-size',
-    'font-weight',
-    'line-height',
-    'color',
-    'background-color',
-    'border-radius',
-    'padding',
-];
-
-/** Tailwind classes don't travel with a downloaded SVG, so copy the computed text styles onto the clone... */
-function inlineTextStyles(source: SVGSVGElement, clone: SVGSVGElement) {
-    const originals = source.querySelectorAll('foreignObject *');
-    const copies = clone.querySelectorAll('foreignObject *');
-
-    originals.forEach((original, i) => {
-        const copy = copies[i] as HTMLElement | undefined;
-
-        if (!copy) {
-            return;
-        }
-
-        const computed = getComputedStyle(original);
-        copy.setAttribute(
-            'style',
-            EXPORTED_STYLES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';'),
-        );
-        copy.removeAttribute('class');
-    });
-
-    clone
-        .querySelectorAll('foreignObject > *')
-        .forEach((node) => node.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'));
 }
 
 function resized(original: ShapeElement, handle: Handle, dx: number, dy: number): ShapeElement {

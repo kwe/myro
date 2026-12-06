@@ -1,0 +1,15 @@
+---
+title: Platform
+---
+flowchart LR
+    %% Clients talk to the gateway
+    subgraph clients [Clients]
+        web[Web app] & mobile([Mobile app])
+    end
+    web & mobile --> gw{{API gateway}}
+    gw -->|REST| orders(Orders service)
+    gw -. events .-> queue[(Event bus)]
+    orders --> db[(Orders DB)]
+    queue --> worker[Worker]
+    classDef store fill:#e0f2fe,stroke:#0284c7
+    class db,queue store

@@ -2,8 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    board_elements, board_favorites, board_folders, board_invites, board_members, board_public_links, board_snapshots,
-    board_tags, boards, comment_resolutions, comments, folders, notification_reads, notifications,
+    board_elements, board_favorites, board_folders, board_imports, board_invites, board_members, board_public_links,
+    board_snapshots, board_tags, boards, comment_resolutions, comments, folders, notification_reads, notifications,
     public_board_versions, public_boards, registrations, sessions, welcome,
 };
 
@@ -39,6 +39,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/boards/{board}/elements", board_elements::show);
         route.patch("/boards/{board}/elements", board_elements::update);
+        route.post("/boards/{board}/imports", board_imports::store);
 
         route.get("/boards/{board}/snapshots", board_snapshots::index);
         route.post("/boards/{board}/snapshots", board_snapshots::store);

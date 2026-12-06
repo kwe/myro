@@ -1,6 +1,7 @@
 pub mod board_elements;
 pub mod board_favorites;
 pub mod board_folders;
+pub mod board_imports;
 pub mod board_invites;
 pub mod board_members;
 pub mod board_public_links;

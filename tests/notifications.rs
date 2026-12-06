@@ -38,7 +38,7 @@ async fn new_notifications_are_broadcast_to_their_recipient(app: Application) ->
 
     app.post(format!("/boards/{}/comments", board.id))
         .acting_as(&owner)
-        .json(json!({ "body": "hey", "mentions": [teammate.id] }))
+        .json(json!({ "body": format!("hey @{}", teammate.name) }))
         .await
         .assert_redirect();
 
@@ -70,6 +70,28 @@ async fn pages_share_recent_notifications_and_the_unread_count(app: Application)
         .await
         .assert_inertia()
         .equals("notifications.unread", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn notifications_disappear_when_the_recipient_leaves_the_board(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let teammate = User::factory().create().await?;
+    let notification = notify(&teammate, &owner).await?;
+
+    app::models::Board::find_or_fail(notification.board_id)
+        .await?
+        .members()
+        .detach(&teammate)
+        .await?;
+
+    app.get("/boards")
+        .acting_as(&teammate)
+        .await
+        .assert_inertia()
+        .equals("notifications.unread", 0)
+        .has_count("notifications.items", 0);
 
     Ok(())
 }

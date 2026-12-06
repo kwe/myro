@@ -88,6 +88,7 @@ impl Notification {
              JOIN boards b ON b.id = n.board_id
              JOIN comments c ON c.id = n.comment_id
              JOIN users a ON a.id = n.actor_id
+             JOIN board_user m ON m.board_id = n.board_id AND m.user_id = n.user_id
              WHERE n.user_id = {user_id}
              ORDER BY n.created_at DESC, n.id DESC
              LIMIT 20"
@@ -96,10 +97,19 @@ impl Notification {
         .await
     }
 
+    /// Counts unread notifications on boards the user can still open.
     pub async fn unread_count_for(user: &User) -> laravel::Result<u64> {
-        Notification::query()
-            .filter(Notification::user_id.eq(user.id) & Notification::read_at.is_null())
-            .count()
-            .await
+        let user_id = user.id;
+
+        let count = db::query!(
+            "SELECT COUNT(*) FROM notifications n
+             JOIN board_user m ON m.board_id = n.board_id AND m.user_id = n.user_id
+             WHERE n.user_id = {user_id} AND n.read_at IS NULL"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+
+        Ok(count as u64)
     }
 }

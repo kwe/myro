@@ -1,6 +1,7 @@
 use laravel::broadcast;
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 
 use crate::events::{CommentDeleted, CommentPosted};
@@ -14,9 +15,6 @@ pub struct NewComment {
     pub parent_id: Option<u64>,
     #[validate(required, max_length(5000))]
     pub body: String,
-    #[serde(default)]
-    #[validate(max_items(50))]
-    pub mentions: Vec<u64>,
 }
 
 pub async fn store(
@@ -25,6 +23,7 @@ pub async fn store(
     Valid(input): Valid<NewComment>,
 ) -> laravel::Result<Redirect> {
     board.authorize_member(&user).await?;
+    rate_limit::attempt(&format!("comments:{}", user.id), Limit::per_minute(30)).await??;
 
     let parent = match input.parent_id {
         Some(parent_id) => match board.thread(parent_id).await? {
@@ -33,6 +32,8 @@ pub async fn store(
         },
         None => None,
     };
+
+    let mentioned = board.mentioned_member_ids(&input.body, &user).await?;
 
     let comment = create!(Comment {
         board: &board,
@@ -45,7 +46,6 @@ pub async fn store(
     })
     .await?;
 
-    let mentioned = board.member_ids_among(&input.mentions, &user).await?;
     Notification::deliver(NotificationKind::Mention, &comment, &user, &mentioned).await?;
 
     if let Some(parent) = &parent {

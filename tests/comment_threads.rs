@@ -89,8 +89,7 @@ async fn mentioning_members_notifies_them(app: Application) -> laravel::Result<(
     app.post(format!("/boards/{}/comments", board.id))
         .acting_as(&owner)
         .json(json!({
-            "body": format!("@{} can you check this?", teammate.name),
-            "mentions": [teammate.id, stranger.id, owner.id],
+            "body": format!("@{} and @{} and @{}, can you check this?", teammate.name, stranger.name, owner.name),
         }))
         .await
         .assert_redirect();
@@ -135,7 +134,6 @@ async fn replies_notify_everyone_else_in_the_thread_once(app: Application) -> la
         .json(json!({
             "parent_id": thread.id,
             "body": format!("Agreed @{}", first.name),
-            "mentions": [first.id],
         }))
         .await
         .assert_redirect();
@@ -242,6 +240,36 @@ async fn deleting_a_thread_deletes_its_replies(app: Application) -> laravel::Res
         .assert_redirect();
 
     app.assert_database_missing("comments", json!({ "id": reply.id })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn mentions_match_whole_names_from_the_comment_text(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let ann = create!(User {
+        name: "Ann",
+        email: "ann@example.com",
+        password: "password"
+    })
+    .await?;
+    let anna = create!(User {
+        name: "Anna",
+        email: "anna@example.com",
+        password: "password"
+    })
+    .await?;
+    let board = board_for(&owner).await?;
+    board.members().attach([&ann, &anna]).await?;
+
+    app.post(format!("/boards/{}/comments", board.id))
+        .acting_as(&owner)
+        .json(json!({ "body": "@Anna can you look? Not you @Annabel", "mentions": [ann.id] }))
+        .await
+        .assert_redirect();
+
+    let recipients: Vec<u64> = Notification::query().get().await?.iter().map(|n| n.user_id).collect();
+    assert_eq!(recipients, [anna.id]);
 
     Ok(())
 }

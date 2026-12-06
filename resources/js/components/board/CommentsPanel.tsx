@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 
 import { initials, memberColor } from '../../lib/colors';
 import type { BoardElement, Comment, User } from '../../types';
-import { MentionInput, MentionText, mentionedIn } from '../comments/MentionInput';
+import { MentionInput, MentionText } from '../comments/MentionInput';
 import { timeAgo } from '../NotificationBell';
 
 interface Props {
@@ -65,7 +65,6 @@ export function CommentsPanel({
             {
                 ...data,
                 element_id: target?.id ?? null,
-                mentions: mentionedIn(data.body, members),
             },
             {
                 preserveScroll: true,
@@ -244,6 +243,7 @@ function Thread({
         >
             <Entry
                 comment={thread}
+                replyCount={children.length}
                 boardId={boardId}
                 me={me}
                 isOwner={isOwner}
@@ -340,12 +340,17 @@ interface EntryProps {
     me: User;
     isOwner: boolean;
     members: User[];
+    replyCount?: number;
     action?: ReactNode;
 }
 
-function Entry({ comment, boardId, me, isOwner, members, action }: EntryProps) {
+function Entry({ comment, boardId, me, isOwner, members, replyCount = 0, action }: EntryProps) {
     const remove = () => {
-        const label = comment.parent_id ? 'this reply' : 'this thread and its replies';
+        const label = comment.parent_id
+            ? 'this reply'
+            : replyCount > 0
+              ? `this thread and its ${replyCount === 1 ? 'reply' : `${replyCount} replies`} from everyone`
+              : 'this comment';
         if (window.confirm(`Delete ${label}?`)) {
             router.delete(`/boards/${boardId}/comments/${comment.id}`, {
                 preserveScroll: true,

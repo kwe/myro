@@ -133,19 +133,7 @@ export function MentionInput({ value, onChange, onSubmit, members, placeholder, 
     );
 }
 
-/** The members whose "@Name" appears in a comment body, matching the longest name first so "@Anna" never mentions Ann. */
-export function mentionedIn(body: string, members: User[]): number[] {
-    const pattern = mentionPattern(members);
-
-    if (!pattern) {
-        return [];
-    }
-
-    const names = new Set([...body.matchAll(pattern)].map((match) => match[1].slice(1)));
-
-    return members.filter((member) => names.has(member.name)).map((member) => member.id);
-}
-
+/** Matches "@Name" for members longest name first, ending at a word boundary, as the server does. */
 function mentionPattern(members: User[]): RegExp | null {
     const names = members.map((member) => member.name).sort((a, b) => b.length - a.length);
 

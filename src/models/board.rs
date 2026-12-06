@@ -4,6 +4,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::models::{Comment, User};
+use crate::support::mentions;
 
 #[model]
 pub struct Board {
@@ -40,6 +41,16 @@ impl Board {
             .filter(Comment::id.eq(comment_id) & Comment::board_id.eq(self.id) & Comment::parent_id.is_null())
             .first()
             .await
+    }
+
+    /// The members, other than `except`, whose `@Name` appears in `body`.
+    pub async fn mentioned_member_ids(&self, body: &str, except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self.members().query().filter(User::id.ne(except.id)).get().await?;
+
+        Ok(mentions::mentioned_in(
+            body,
+            members.iter().map(|member| (member.id, member.name.as_str())),
+        ))
     }
 
     /// The ids in `user_ids` that belong to members of this board, leaving out `except`.

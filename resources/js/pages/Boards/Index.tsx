@@ -1,5 +1,5 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { BoardCard } from '../../components/dashboard/BoardCard';
@@ -88,14 +88,22 @@ export default function Index({ boards, folders, tags, filters }: Props) {
 
 function DashboardHeader({ filters, folders }: { filters: BoardFilters; folders: Folder[] }) {
     const [search, setSearch] = useState(filters.q);
+    const [applied, setApplied] = useState(filters.q);
+    const timer = useRef<number | undefined>(undefined);
     const folder = folders.find((f) => f.id === filters.folder);
 
-    useEffect(() => {
-        if (search === filters.q) return;
-        const timer = window.setTimeout(() => visitBoards({ ...filters, q: search }), 250);
+    if (filters.q !== applied) {
+        setApplied(filters.q);
+        setSearch(filters.q);
+    }
 
-        return () => window.clearTimeout(timer);
-    }, [search, filters]);
+    useEffect(() => () => window.clearTimeout(timer.current), []);
+
+    const changeSearch = (value: string) => {
+        setSearch(value);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => visitBoards({ ...filters, q: value }), 250);
+    };
 
     const title = filters.favorites
         ? 'Favorites'
@@ -136,7 +144,8 @@ function DashboardHeader({ filters, folders }: { filters: BoardFilters; folders:
             <input
                 type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => changeSearch(event.target.value)}
+                maxLength={100}
                 placeholder="Search boards, shapes and labels…"
                 aria-label="Search boards"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-indigo-500 sm:w-72"

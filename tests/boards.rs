@@ -3,7 +3,7 @@ mod support;
 use app::models::{Board, User};
 use laravel::testing::prelude::*;
 
-use support::board_for;
+use support::{board_for, sticky};
 
 #[laravel::test]
 async fn guests_are_sent_to_login(app: Application) {
@@ -33,7 +33,7 @@ async fn creating_a_board_from_a_template_stores_its_elements(app: Application) 
         .acting_as(&user)
         .json(json!({
             "name": "Checkout",
-            "elements": { "x1": { "id": "x1", "type": "shape", "kind": "sticky", "text": "hello" } }
+            "elements": { "x1": sticky("x1", "hello") }
         }))
         .await
         .assert_redirect();
@@ -110,7 +110,10 @@ async fn element_changes_merge_without_touching_other_elements(app: Application)
     app.patch(format!("/boards/{}/elements", board.id))
         .acting_as(&user)
         .json(json!({
-            "upserts": { "c": { "id": "c", "type": "connector", "from": "a", "to": "b", "label": "SQL" } },
+            "upserts": { "c": {
+                "id": "c", "type": "connector", "from": "a", "to": "b", "label": "SQL",
+                "stroke": "#000", "dashed": false, "arrow": "end", "routing": "straight", "z": 3
+            } },
             "deletes": []
         }))
         .await
@@ -127,6 +130,59 @@ async fn element_changes_merge_without_touching_other_elements(app: Application)
     assert_eq!(board.elements["a"]["text"], "API");
     assert_eq!(board.elements["c"]["label"], "SQL");
     assert!(board.elements.get("b").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn malformed_elements_are_rejected(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+    let url = format!("/boards/{}/elements", board.id);
+
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "upserts": { "bad": null } }))
+        .await
+        .assert_invalid(&["upserts.bad"]);
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "upserts": { "x": sticky("y", "hi") } }))
+        .await
+        .assert_invalid(&["upserts.x"]);
+    app.post("/boards")
+        .acting_as(&user)
+        .json(json!({ "name": "Broken", "elements": { "a": { "type": "shape" } } }))
+        .await
+        .assert_invalid(&["elements.a"]);
+
+    for (w, h) in [(0, 150), (170, -5)] {
+        let mut shape = sticky("s", "flat");
+        shape["w"] = json!(w);
+        shape["h"] = json!(h);
+
+        app.patch(&url)
+            .acting_as(&user)
+            .json(json!({ "upserts": { "s": shape } }))
+            .await
+            .assert_invalid(&["upserts.s"]);
+        app.post("/boards")
+            .acting_as(&user)
+            .json(json!({ "name": "Flat", "elements": { "s": shape } }))
+            .await
+            .assert_invalid(&["elements.s"]);
+    }
+
+    let too_many: Vec<String> = (0..501).map(|i| format!("e{i}")).collect();
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "deletes": too_many }))
+        .await
+        .assert_invalid(&["deletes"]);
+
+    let board = Board::find_or_fail(board.id).await?;
+    assert!(board.elements.get("bad").is_none());
+    assert!(board.elements.get("s").is_none());
 
     Ok(())
 }
@@ -189,6 +245,28 @@ async fn only_the_owner_can_delete_a_board(app: Application) -> laravel::Result<
         .assert_redirect();
 
     app.assert_database_missing("boards", json!({ "id": board.id })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn blank_labels_and_text_are_kept_as_empty_strings(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+    let connector = json!({
+        "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
+        "dashed": false, "arrow": "end", "routing": "straight", "z": 2
+    });
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&user)
+        .json(json!({ "upserts": { "c": connector, "n": sticky("n", "") } }))
+        .await
+        .assert_no_content();
+
+    let board = Board::find_or_fail(board.id).await?;
+    assert_eq!(board.elements["c"]["label"], "");
+    assert_eq!(board.elements["n"]["text"], "");
 
     Ok(())
 }

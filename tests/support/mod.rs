@@ -1,7 +1,7 @@
 use app::models::{Board, User};
 use laravel::model::create;
 use laravel::str;
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub async fn board_for(user: &User) -> laravel::Result<Board> {
     let elements = json!({
@@ -20,4 +20,12 @@ pub async fn board_for(user: &User) -> laravel::Result<Board> {
     board.members().attach(user).await?;
 
     Ok(board)
+}
+
+#[allow(dead_code)]
+pub fn sticky(id: &str, text: &str) -> Value {
+    json!({
+        "id": id, "type": "shape", "kind": "sticky", "x": 0, "y": 0, "w": 170, "h": 150,
+        "text": text, "fill": "#fef08a", "stroke": "#1f2937", "fontSize": 15, "z": 1
+    })
 }

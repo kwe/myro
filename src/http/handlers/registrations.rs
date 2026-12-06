@@ -33,5 +33,5 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Res
 
     auth.login(&user).await?;
 
-    Ok(redirect!(boards::index))
+    Ok(Redirect::intended(boards::index, ()))
 }

@@ -69,7 +69,7 @@ async fn drawio_files_import_as_shapes_and_connectors(app: Application) -> larav
         assert_eq!((&charge["from"], &charge["to"]), (&web["id"], &stripe["id"]));
         assert_eq!(
             (charge["dashed"].as_bool(), charge["routing"].as_str()),
-            (Some(true), Some("elbow"))
+            (Some(true), Some("smart"))
         );
 
         let save = lines.iter().find(|c| c["label"] == "save").unwrap();
@@ -77,6 +77,7 @@ async fn drawio_files_import_as_shapes_and_connectors(app: Application) -> larav
             (&save["from"], &save["to"], save["arrow"].as_str()),
             (&db["id"], &stripe["id"], Some("end"))
         );
+        assert_eq!(save["routing"], "straight", "a plain draw.io line stays straight");
     }
 
     Ok(())
@@ -115,6 +116,7 @@ async fn mermaid_flowcharts_import_with_a_layout(app: Application) -> laravel::R
     assert_eq!(lines.len(), 6);
     assert!(lines.iter().any(|c| c["label"] == "REST"));
     assert!(lines.iter().any(|c| c["label"] == "events" && c["dashed"] == true));
+    assert!(lines.iter().all(|c| c["routing"] == "smart"));
 
     Ok(())
 }

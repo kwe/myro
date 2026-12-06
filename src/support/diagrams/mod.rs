@@ -92,7 +92,8 @@ pub struct Edge {
     pub stroke: Option<String>,
     pub dashed: bool,
     pub arrow: Arrow,
-    pub elbow: bool,
+    /// Drawn as a plain straight line in the source; everything else gets Myro's smart routing.
+    pub straight: bool,
 }
 
 #[derive(Debug, Default)]
@@ -178,7 +179,7 @@ impl Diagram {
                         Arrow::Both => "both",
                         Arrow::None => "none",
                     },
-                    "routing": if edge.elbow { "elbow" } else { "straight" },
+                    "routing": if edge.straight { "straight" } else { "smart" },
                     "z": self.nodes.len() + i,
                 }),
             );

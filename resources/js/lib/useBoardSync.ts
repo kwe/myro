@@ -231,6 +231,21 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         [apply, flushWhispers, save],
     );
 
+    /** Save everything queued so far, resolving false if the server still hasn't stored it after a few tries. */
+    const flush = useCallback(async (): Promise<boolean> => {
+        window.clearTimeout(saveTimer.current);
+
+        for (let attempt = 0; attempt < 5 && (inFlight.current || !isEmpty(pending.current)); attempt++) {
+            if (!inFlight.current) {
+                void save();
+            }
+
+            await request.current;
+        }
+
+        return !inFlight.current && isEmpty(pending.current);
+    }, [save]);
+
     const moveCursor = useCallback(
         (x: number, y: number) => {
             const now = performance.now();
@@ -362,7 +377,7 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         };
     }, [boardId, change, save]);
 
-    return { elements, elementsRef, change, members, cursors, moveCursor, status };
+    return { elements, elementsRef, change, flush, members, cursors, moveCursor, status };
 }
 
 interface Batch {

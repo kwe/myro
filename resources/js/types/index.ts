@@ -78,3 +78,12 @@ export interface Comment {
     created_at: string;
     user?: User;
 }
+
+export interface Snapshot {
+    id: number;
+    board_id: number;
+    user_id: number;
+    name: string;
+    created_at: string;
+    user?: User;
+}

@@ -3,7 +3,7 @@ use laravel::model::{BelongsTo, BelongsToMany, HasMany, model};
 use laravel::time::Timestamp;
 use serde_json::Value;
 
-use crate::models::{Comment, User};
+use crate::models::{Comment, Snapshot, User};
 
 #[model]
 pub struct Board {
@@ -23,6 +23,8 @@ pub struct Board {
     pub members: BelongsToMany<User>,
     #[has_many]
     pub comments: HasMany<Comment>,
+    #[has_many]
+    pub snapshots: HasMany<Snapshot>,
 }
 
 impl Board {

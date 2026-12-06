@@ -1,7 +1,9 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{board_elements, board_invites, boards, comments, registrations, sessions, welcome};
+use crate::http::handlers::{
+    board_elements, board_invites, board_snapshots, boards, comments, registrations, sessions, welcome,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
@@ -24,6 +26,13 @@ pub fn routes(route: &mut Router) {
 
         route.get("/boards/{board}/elements", board_elements::show);
         route.patch("/boards/{board}/elements", board_elements::update);
+
+        route.get("/boards/{board}/snapshots", board_snapshots::index);
+        route.post("/boards/{board}/snapshots", board_snapshots::store);
+        route.scope_bindings().group(|route| {
+            route.get("/boards/{board}/snapshots/{snapshot}", board_snapshots::show);
+            route.delete("/boards/{board}/snapshots/{snapshot}", board_snapshots::destroy);
+        });
 
         route.post("/boards/{board}/comments", comments::store);
         route

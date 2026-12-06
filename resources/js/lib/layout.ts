@@ -93,7 +93,12 @@ export function autoLayout(elements: Elements, ids: string[] | null, direction: 
     });
 
     const repinned = connectors
-        .filter((c) => (c.fromPort || c.toPort) && owner.has(c.from) && owner.has(c.to))
+        .filter(
+            (c) =>
+                (c.fromPort || c.toPort) &&
+                (owner.has(c.from) || owner.has(c.to)) &&
+                owner.get(c.from) !== owner.get(c.to),
+        )
         .map((c) => ({ ...c, fromPort: null, toPort: null }));
 
     return [...moved, ...repinned];

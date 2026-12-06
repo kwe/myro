@@ -83,3 +83,20 @@ describe('autoLayout', () => {
         expect(moved.find((e) => e.id === line.id)).toMatchObject({ fromPort: null, toPort: null });
     });
 });
+
+describe('autoLayout pins', () => {
+    it('unpins lines out to unselected shapes but keeps pins inside a moved frame', () => {
+        const frame = shape('frame', 0, 0, { w: 500, h: 200 });
+        const a = shape('rect', 20, 40);
+        const b = shape('rect', 260, 40);
+        const other = shape('rect', 0, 400);
+        const outside = shape('rect', 900, 900);
+        const inner = connector(a.id, b.id, { fromPort: 'right', toPort: 'left' });
+        const outward = connector(other.id, outside.id, { fromPort: 'right' });
+        const elements = toMap([frame, a, b, other, outside, inner, outward, connector(frame.id, other.id)]);
+        const moved = autoLayout(elements, [frame.id, other.id], 'right').map((e) => e.id);
+
+        expect(moved).toContain(outward.id);
+        expect(moved).not.toContain(inner.id);
+    });
+});

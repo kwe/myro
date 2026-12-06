@@ -490,11 +490,24 @@ export function Editor({
 
     /** Where a dragged connector end would land: the shape under the pointer and, if close enough, one of its ports. */
     function dropTarget(event: { clientX: number; clientY: number }, world: Point, except: string) {
+        const reach = PORT_REACH / viewportRef.current.zoom;
         const target = shapeAt(event.clientX, event.clientY, except);
         const shape = target ? elementsRef.current[target] : undefined;
-        const targetPort = isShape(shape) ? nearestPort(shape, world, PORT_REACH / viewportRef.current.zoom) : null;
 
-        return { target, targetPort };
+        if (isShape(shape)) {
+            return { target, targetPort: nearestPort(shape, world, reach) };
+        }
+
+        // Ports sit on the outline, so half of each port's snap area lies outside the painted shape.
+        const nearby = Object.values(elementsRef.current)
+            .filter(isShape)
+            .filter((s) => s.id !== except && s.kind !== 'frame')
+            .sort((a, b) => b.z - a.z)
+            .find((s) => nearestPort(s, world, reach));
+
+        return nearby
+            ? { target: nearby.id, targetPort: nearestPort(nearby, world, reach) }
+            : { target: null, targetPort: null };
     }
 
     function shapeAt(clientX: number, clientY: number, except?: string): string | null {

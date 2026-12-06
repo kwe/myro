@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { connector, shape, toMap } from './elements';
+import { connector, isBoardElement, shape, toMap } from './elements';
 import { connectorPath } from './geometry';
 import { labelPoint, nearestPort, obstaclesBetween, routeOrthogonal, type Point, type Rect } from './routing';
 
@@ -121,5 +121,14 @@ describe('routeOrthogonal fallback', () => {
         expect(points[0]).toEqual({ x: 50, y: 0 });
         expect(crosses(points, right)).toBe(false);
         expect(crosses(points, below)).toBe(false);
+    });
+});
+
+describe('isBoardElement', () => {
+    it('rejects connectors with a port the router does not know', () => {
+        const line = connector('a', 'b');
+
+        expect(isBoardElement({ ...line, fromPort: 'left', toPort: null })).toBe(true);
+        expect(isBoardElement({ ...line, fromPort: 'middle' })).toBe(false);
     });
 });

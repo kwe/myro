@@ -1,4 +1,5 @@
-import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../types';
+import type { BoardElement, ConnectorElement, Elements, Port, ShapeElement, ShapeKind } from '../types';
+import { PORTS } from './routing';
 
 export function newId(): string {
     return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -110,8 +111,10 @@ export function isBoardElement(value: unknown): value is BoardElement {
         return false;
     }
 
+    const port = (key: string) => element[key] == null || PORTS.includes(element[key] as Port);
+
     return element.type === 'connector'
-        ? typeof element.from === 'string' && typeof element.to === 'string'
+        ? typeof element.from === 'string' && typeof element.to === 'string' && port('fromPort') && port('toPort')
         : element.type === 'shape' && numbers('x', 'y', 'w', 'h');
 }
 

@@ -4,6 +4,27 @@ Myro is a collaborative canvas for drawing architecture diagrams, adding sticky 
 
 It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inertia + React + TypeScript + Tailwind frontend.
 
+![Two people editing the same board, with live cursors, a comment thread and a comment badge](docs/screenshots/04-board-second-user.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/02-boards-templates.png" alt="Template picker on the boards page"></td>
+    <td><img src="docs/screenshots/06-cloud-layout-template.png" alt="Cloud network layout template"></td>
+  </tr>
+  <tr>
+    <td align="center">Pick a template to start a board</td>
+    <td align="center">Cloud network layout template</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/07-drawing-from-scratch.png" alt="Shapes, a labelled connector and a sticky note drawn on a blank board"></td>
+    <td><img src="docs/screenshots/03-board-collaboration.png" alt="Selected element with the properties bar and a collaborator's cursor"></td>
+  </tr>
+  <tr>
+    <td align="center">Drawing from a blank board</td>
+    <td align="center">Properties bar and a teammate's live cursor</td>
+  </tr>
+</table>
+
 ## Features
 
 - **Diagram canvas**: rectangles, service boxes, ellipses, decisions, gateways (hexagons), databases (cylinders), clouds, actors, text, and frames that group and move their contents.

@@ -36,7 +36,10 @@ export function CommentsPanel({
     const [posting, setPosting] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const highlighted = comments.find((c) => c.id === highlightId);
-    const [showResolved, setShowResolved] = useState(Boolean(highlighted?.resolved_at));
+    const highlightedThread = highlighted?.parent_id
+        ? comments.find((c) => c.id === highlighted.parent_id)
+        : highlighted;
+    const [showResolved, setShowResolved] = useState(Boolean(highlightedThread?.resolved_at));
 
     const { open, resolved, replies } = useMemo(() => {
         const replies = new Map<number, Comment[]>();

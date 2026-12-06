@@ -31,7 +31,7 @@ export function NotificationBell({ me }: { me: User }) {
 
     const visit = (notification: NotificationItem) => {
         setOpen(false);
-        router.patch(`/notifications/${notification.id}`);
+        router.patch(`/notifications/${notification.id}`, {}, { preserveState: false });
     };
 
     const markAllRead = () => {

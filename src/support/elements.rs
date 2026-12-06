@@ -26,6 +26,8 @@ struct Shape {
     stroke: String,
     font_size: f64,
     z: f64,
+    #[serde(default)]
+    icon: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +44,7 @@ enum ShapeKind {
     Text,
     Sticky,
     Frame,
+    Icon,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +106,31 @@ fn too_long(values: &[&str]) -> bool {
     values.iter().any(|value| value.len() > 64)
 }
 
+/// Icon keys look like `aws:lambda`. The client draws a placeholder for keys it doesn't know, so we only check the shape.
+fn is_icon_key(key: &str) -> bool {
+    let slug = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+
+    key.len() <= 64
+        && key
+            .split_once(':')
+            .is_some_and(|(library, name)| slug(library) && slug(name))
+}
+
+impl Shape {
+    fn has_valid_icon(&self) -> bool {
+        match (&self.kind, self.icon.as_deref()) {
+            (ShapeKind::Icon, Some(key)) => is_icon_key(key),
+            (ShapeKind::Icon, None) => false,
+            (_, icon) => icon.is_none(),
+        }
+    }
+}
+
 impl Element {
     // Dispatch on `type` by hand: serde's internally tagged enums can't read numbers under serde_json's arbitrary_precision...
     fn parse(value: &Value) -> Option<Self> {
@@ -139,6 +167,8 @@ impl Element {
                     Some("This shape is too far from the rest of the board.")
                 } else if !(1.0..=500.0).contains(&shape.font_size) {
                     Some("The font size must be between 1 and 500.")
+                } else if !shape.has_valid_icon() {
+                    Some("Icon shapes need a library icon like aws:lambda, and other shapes can't have one.")
                 } else if shape.text.chars().count() > MAX_TEXT || too_long(&[&shape.fill, &shape.stroke]) {
                     Some("This shape's text or colours are too long.")
                 } else {
@@ -245,6 +275,42 @@ mod tests {
 
     fn check(element: Value) -> Result<Value, (String, &'static str)> {
         validated(HashMap::from([("s".to_string(), element)]))
+    }
+
+    fn icon(key: Value) -> Value {
+        json!({
+            "id": "s", "type": "shape", "kind": "icon", "x": 0, "y": 0, "w": 64, "h": 64,
+            "text": "Lambda", "fill": "#ea580c", "stroke": "#ea580c", "fontSize": 13, "z": 1, "icon": key
+        })
+    }
+
+    #[test]
+    fn icon_shapes_need_a_library_icon_key() {
+        assert!(check(icon(json!("aws:lambda"))).is_ok());
+        assert!(check(icon(json!("k8s:service-account"))).is_ok());
+
+        for key in [
+            json!(null),
+            json!(""),
+            json!("lambda"),
+            json!("aws:"),
+            json!("AWS:Lambda"),
+            json!("aws:<b>"),
+            json!(format!("aws:{}", "a".repeat(64))),
+        ] {
+            assert!(check(icon(key.clone())).is_err(), "{key} should be rejected");
+        }
+
+        let mut no_key = icon(json!("aws:s3"));
+        no_key.as_object_mut().unwrap().remove("icon");
+        assert!(check(no_key).is_err());
+    }
+
+    #[test]
+    fn only_icon_shapes_carry_an_icon() {
+        let mut element = sticky();
+        element["icon"] = json!("aws:lambda");
+        assert!(check(element).is_err());
     }
 
     #[test]

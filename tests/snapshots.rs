@@ -205,3 +205,21 @@ async fn authors_and_the_owner_can_delete_snapshots_but_others_cannot(app: Appli
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_board_keeps_at_most_200_snapshots(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    for n in 0..200 {
+        snapshot_of(&board, &user, &format!("v{n}")).await?;
+    }
+
+    app.post(format!("/boards/{}/snapshots", board.id))
+        .acting_as(&user)
+        .json(json!({ "name": "one too many" }))
+        .await
+        .assert_invalid(&["name"]);
+
+    Ok(())
+}

@@ -9,6 +9,7 @@ use crate::models::{Board, Snapshot, User};
 use crate::support::elements;
 
 const PAGE: u64 = 30;
+const MAX_PER_BOARD: u64 = 200;
 
 #[laravel::query]
 pub struct HistoryPage {
@@ -53,6 +54,10 @@ pub async fn store(
     Valid(input): Valid<NewSnapshot>,
 ) -> laravel::Result<Json<Value>> {
     board.authorize_member(&user).await?;
+
+    if board.snapshots().count().await? >= MAX_PER_BOARD {
+        laravel::validation::invalid!("name" => "This board has 200 snapshots. Delete an old one to save another.");
+    }
 
     let elements = match elements::validated(input.elements) {
         Ok(elements) => elements,

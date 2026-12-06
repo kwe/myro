@@ -147,6 +147,7 @@ export function useUndoHistory(elementsRef: { current: Elements }, change: Chang
 
 export type UndoHistory = ReturnType<typeof useUndoHistory>;
 
+/** The server trims `text` and `label`, so a copy reloaded from it still counts as the same element. */
 export function sameElement(a: BoardElement | null, b: BoardElement | null): boolean {
     if (a === b) {
         return true;
@@ -160,5 +161,12 @@ export function sameElement(a: BoardElement | null, b: BoardElement | null): boo
     const right = b as unknown as Record<string, unknown>;
     const keys = Object.keys(left);
 
-    return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+    return (
+        keys.length === Object.keys(right).length &&
+        keys.every((key) => comparable(left[key]) === comparable(right[key]))
+    );
+}
+
+function comparable(value: unknown): unknown {
+    return typeof value === 'string' ? value.trim() : value;
 }

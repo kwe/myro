@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Editor } from '../../components/board/Editor';
 import { Logo } from '../../components/Logo';
+import { useUndoHistory } from '../../lib/useUndoHistory';
 import type { Elements, SharedProps } from '../../types';
 
 interface Props {
@@ -17,9 +18,12 @@ interface Props {
 const REFRESH_MS = 15_000;
 
 /** A signed-out, read-only view of a board shared with a public link; it checks for edits every so often and reloads only when there are some... */
+const noChange = () => {};
+
 export default function Public({ board }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const elementsRef = useRef<Elements>(board.elements);
+    const history = useUndoHistory(elementsRef, noChange);
     const [selection, setSelection] = useState<string[]>([]);
     const [gone, setGone] = useState(false);
     const version = useRef(board.updated_at);
@@ -90,7 +94,8 @@ export default function Public({ board }: Props) {
                     <Editor
                         elements={board.elements}
                         elementsRef={elementsRef}
-                        change={() => {}}
+                        change={noChange}
+                        history={history}
                         cursors={{}}
                         moveCursor={() => {}}
                         commentCounts={{}}

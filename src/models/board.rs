@@ -1,11 +1,12 @@
-use laravel::db;
+use laravel::db::{self, Json, Raw};
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, join_row, joined, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Comment, User};
+use crate::models::{Comment, Snapshot, User};
+use crate::support::mentions;
 
 /// What a member may do on a board, from least to most; the board's owner is always an editor...
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
@@ -20,6 +21,8 @@ pub enum Role {
 pub struct Membership {
     #[default]
     pub role: Role,
+    pub folder_id: Option<u64>,
+    pub favorited_at: Option<Timestamp>,
 }
 
 #[model]
@@ -29,6 +32,8 @@ pub struct Board {
     pub name: String,
     #[default]
     pub elements: Value,
+    #[default]
+    pub tags: Json<Vec<String>>,
     #[serde(skip)]
     pub share_token: String,
     #[default]
@@ -48,9 +53,46 @@ pub struct Board {
     pub members: BelongsToMany<User, Membership>,
     #[has_many]
     pub comments: HasMany<Comment>,
+    #[has_many]
+    pub snapshots: HasMany<Snapshot>,
 }
 
 impl Board {
+    /// Boards whose name, tags, or any shape text or connector label contains the term...
+    pub fn matching(term: &str) -> Raw {
+        let pattern = format!("%{}%", escape_like(term));
+
+        db::raw!(
+            "(boards.name ILIKE {pattern}
+              OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(boards.tags) AS tag WHERE tag ILIKE {pattern})
+              OR EXISTS (SELECT 1 FROM jsonb_each(boards.elements) AS element(id, body)
+                         WHERE element.body->>'text' ILIKE {pattern} OR element.body->>'label' ILIKE {pattern}))"
+        )
+    }
+
+    pub fn element_count(&self) -> usize {
+        self.elements.as_object().map_or(0, |elements| elements.len())
+    }
+
+    /// Shape text and connector labels containing the term, for showing why a board matched a search...
+    pub fn texts_matching(&self, term: &str, limit: usize) -> Vec<String> {
+        let needle = term.trim().to_lowercase();
+
+        if needle.is_empty() {
+            return Vec::new();
+        }
+
+        self.elements
+            .as_object()
+            .into_iter()
+            .flat_map(|elements| elements.values())
+            .filter_map(|element| element.get("text").or_else(|| element.get("label"))?.as_str())
+            .filter(|text| text.to_lowercase().contains(&needle))
+            .take(limit)
+            .map(String::from)
+            .collect()
+    }
+
     pub async fn has_member(&self, user: &User) -> laravel::Result<bool> {
         self.members().query().filter(User::id.eq(user.id)).exists().await
     }
@@ -82,6 +124,36 @@ impl Board {
         format!("boards.{}.{}", self.id, self.channel_epoch)
     }
 
+    /// The top-level comment on this board that starts the thread with the given id.
+    pub async fn thread(&self, comment_id: u64) -> laravel::Result<Option<Comment>> {
+        Comment::query()
+            .filter(Comment::id.eq(comment_id) & Comment::board_id.eq(self.id) & Comment::parent_id.is_null())
+            .first()
+            .await
+    }
+
+    /// The members, other than `except`, whose `@Name` appears in `body`.
+    pub async fn mentioned_member_ids(&self, body: &str, except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self.members().query().filter(User::id.ne(except.id)).get().await?;
+
+        Ok(mentions::mentioned_in(
+            body,
+            members.iter().map(|member| (member.id, member.name.as_str())),
+        ))
+    }
+
+    /// The ids in `user_ids` that belong to members of this board, leaving out `except`.
+    pub async fn member_ids_among(&self, user_ids: &[u64], except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self
+            .members()
+            .query()
+            .filter(User::id.is_in(user_ids) & User::id.ne(except.id))
+            .get()
+            .await?;
+
+        Ok(members.into_iter().map(|member| member.id).collect())
+    }
+
     pub fn is_owned_by(&self, user: &User) -> bool {
         self.user_id == user.id
     }
@@ -108,4 +180,8 @@ impl Board {
 
         Ok(())
     }
+}
+
+fn escape_like(term: &str) -> String {
+    term.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }

@@ -364,6 +364,7 @@ export function useBoardSync(
             })
             .listen('CommentPosted', () => router.reload({ only: ['comments'] }))
             .listen('CommentDeleted', () => router.reload({ only: ['comments'] }))
+            .listen('CommentUpdated', () => router.reload({ only: ['comments'] }))
             .listen('MembershipChanged', (event: MembershipChanged) => {
                 if (event.role) {
                     roles.current[String(event.user_id)] = event.role;

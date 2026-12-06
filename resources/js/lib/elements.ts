@@ -43,6 +43,7 @@ const DEFAULT_SIZES: Record<ShapeKind, [number, number]> = {
     text: [180, 40],
     sticky: [170, 150],
     frame: [420, 300],
+    icon: [64, 64],
 };
 
 let zCounter = 0;
@@ -142,15 +143,32 @@ export function toMap(list: BoardElement[]): Elements {
     return Object.fromEntries(list.map((element) => [element.id, element]));
 }
 
+/** Where a person's or icon's label sits, relative to the shape, since it hangs outside the shape's box. */
+export function outsideLabel(shape: ShapeElement): { x: number; y: number; w: number; h: number } | null {
+    switch (shape.kind) {
+        case 'person':
+            return { x: -30, y: shape.h * 0.8, w: shape.w + 60, h: 40 };
+        case 'icon':
+            return { x: -50, y: shape.h + 4, w: shape.w + 100, h: 40 };
+        default:
+            return null;
+    }
+}
+
 export function bounds(list: ShapeElement[]): { x: number; y: number; w: number; h: number } | null {
     if (list.length === 0) {
         return null;
     }
 
-    const x = Math.min(...list.map((s) => s.x));
-    const y = Math.min(...list.map((s) => s.y));
-    const right = Math.max(...list.map((s) => s.x + s.w));
-    const bottom = Math.max(...list.map((s) => s.y + s.h));
+    const boxes = list.flatMap((s) => {
+        const label = s.text ? outsideLabel(s) : null;
+
+        return label ? [s, { x: s.x + label.x, y: s.y + label.y, w: label.w, h: label.h }] : [s];
+    });
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    const right = Math.max(...boxes.map((b) => b.x + b.w));
+    const bottom = Math.max(...boxes.map((b) => b.y + b.h));
 
     return { x, y, w: right - x, h: bottom - y };
 }

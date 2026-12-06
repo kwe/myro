@@ -86,6 +86,14 @@ export const icons = {
             <path d="M7 3v18M17 3v18M3 7h18M3 17h18" />
         </Icon>
     ),
+    library: (
+        <Icon>
+            <rect x="4" y="4" width="7" height="7" rx="1.5" />
+            <rect x="13" y="4" width="7" height="7" rx="1.5" />
+            <rect x="4" y="13" width="7" height="7" rx="1.5" />
+            <path d="M16.5 13.5v6M13.5 16.5h6" />
+        </Icon>
+    ),
     connector: (
         <Icon>
             <path d="M5 19L19 5M19 5h-6M19 5v6" />
@@ -152,6 +160,12 @@ export const icons = {
         <Icon>
             <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
             <circle cx="12" cy="12" r="3" />
+        </Icon>
+    ),
+    history: (
+        <Icon>
+            <path d="M3 12a9 9 0 103-6.7L3 8" />
+            <path d="M3 3v5h5M12 7v5l3 3" />
         </Icon>
     ),
 };

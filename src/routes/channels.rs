@@ -7,6 +7,7 @@ use crate::models::{Board, User};
 
 pub fn routes(channel: &mut Channels) {
     channel.presence("boards.{board}.{epoch}", board);
+    channel.private("users.{user}", user);
 }
 
 #[derive(Deserialize)]
@@ -33,4 +34,8 @@ async fn board(
         user.id.to_string(),
         json!({ "id": user.id, "name": user.name, "role": role }),
     )?))
+}
+
+async fn user(user: User, Authenticated(me): Authenticated<User>) -> bool {
+    user.id == me.id
 }

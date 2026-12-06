@@ -5,13 +5,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommentsPanel } from '../../components/board/CommentsPanel';
 import { Editor } from '../../components/board/Editor';
 import { FollowBanner, PresenterControls } from '../../components/board/Following';
+import { HistoryPanel } from '../../components/board/HistoryPanel';
 import { ROLE_LABELS, ShareDialog } from '../../components/board/ShareDialog';
 import { icons } from '../../components/board/icons';
 import { Logo } from '../../components/Logo';
+import { NotificationBell } from '../../components/NotificationBell';
 import { initials, memberColor } from '../../lib/colors';
 import { useBoardSync, type SaveStatus } from '../../lib/useBoardSync';
 import { useFollow, type SlideInfo } from '../../lib/useFollow';
 import { slides } from '../../lib/viewing';
+import { useUndoHistory } from '../../lib/useUndoHistory';
 import type { Board, Comment, Member, Role, SharedProps, Sharing, User } from '../../types';
 
 interface Props {
@@ -29,8 +32,14 @@ export default function Show({ board, comments, role, is_owner, members, sharing
     const me = auth.user as User;
     const canEdit = role === 'editor';
     const sync = useBoardSync(board.id, me, board.elements ?? {}, { canEdit, members, channel });
+    const history = useUndoHistory(sync.elementsRef, sync.change);
+    const [historyOpen, setHistoryOpen] = useState(false);
     const [selection, setSelection] = useState<string[]>([]);
-    const [commentsOpen, setCommentsOpen] = useState(comments.length > 0);
+    const [highlightId, setHighlightId] = useState<number | null>(() => {
+        const id = Number(new URLSearchParams(window.location.search).get('comment'));
+        return Number.isFinite(id) && id > 0 ? id : null;
+    });
+    const [commentsOpen, setCommentsOpen] = useState(comments.length > 0 || highlightId !== null);
     const [name, setName] = useState(board.name);
     const [shareOpen, setShareOpen] = useState(false);
     const connection = useConnectionStatus();
@@ -131,15 +140,30 @@ export default function Show({ board, comments, role, is_owner, members, sharing
           ? { rect: follow.leader.rect, padding: 0, duration: follow.leader.slide ? 450 : 120 }
           : null;
 
+    const openThreads = useMemo(() => comments.filter((c) => !c.parent_id && !c.resolved_at), [comments]);
+
     const commentCounts = useMemo(() => {
         const counts: Record<string, number> = {};
-        comments.forEach((c) => {
+        openThreads.forEach((c) => {
             if (c.element_id) {
                 counts[c.element_id] = (counts[c.element_id] ?? 0) + 1;
             }
         });
         return counts;
-    }, [comments]);
+    }, [openThreads]);
+
+    // A notification links here with ?comment=ID: select its element so the panel shows the thread...
+    useEffect(() => {
+        if (highlightId === null) {
+            return;
+        }
+
+        const comment = comments.find((c) => c.id === highlightId);
+        const thread = comment?.parent_id ? comments.find((c) => c.id === comment.parent_id) : comment;
+
+        setSelection(thread?.element_id && sync.elements[thread.element_id] ? [thread.element_id] : []);
+        window.history.replaceState(window.history.state, '', window.location.pathname);
+    }, [highlightId]);
 
     const target = selection.length === 1 ? (sync.elements[selection[0]] ?? null) : null;
 
@@ -242,6 +266,15 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                         </div>
                         <button
                             type="button"
+                            onClick={() => setHistoryOpen((open) => !open)}
+                            title="Version history"
+                            aria-label="Version history"
+                            className={`rounded-lg p-1.5 ${historyOpen ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
+                        >
+                            {icons.history}
+                        </button>
+                        <button
+                            type="button"
                             onClick={startPresenting}
                             disabled={deck.length === 0 || !canEdit}
                             title={
@@ -260,8 +293,9 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${commentsOpen ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
                         >
                             {icons.comment}
-                            {comments.length}
+                            {openThreads.length}
                         </button>
+                        <NotificationBell me={me} />
                         <button
                             type="button"
                             onClick={() => setShareOpen(true)}
@@ -280,6 +314,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             elements={sync.elements}
                             elementsRef={sync.elementsRef}
                             change={sync.change}
+                            history={history}
                             cursors={sync.cursors}
                             moveCursor={sync.moveCursor}
                             commentCounts={commentCounts}
@@ -322,10 +357,30 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             isOwner={is_owner}
                             canComment={role !== 'viewer'}
                             comments={comments}
+                            members={members}
+                            highlightId={highlightId}
                             target={target}
                             elementLabel={elementLabel}
                             onFocusElement={(id) => setSelection([id])}
-                            onClose={() => setCommentsOpen(false)}
+                            onClose={() => {
+                                setCommentsOpen(false);
+                                setHighlightId(null);
+                            }}
+                        />
+                    )}
+
+                    {historyOpen && !presenting && (
+                        <HistoryPanel
+                            boardId={board.id}
+                            me={me}
+                            isOwner={is_owner}
+                            canEdit={canEdit}
+                            currentElements={() => sync.elementsRef.current}
+                            onRestore={(elements) => {
+                                setSelection([]);
+                                history.restore(elements);
+                            }}
+                            onClose={() => setHistoryOpen(false)}
                         />
                     )}
                 </div>

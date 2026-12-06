@@ -16,13 +16,16 @@ import {
 } from '../../lib/elements';
 import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/geometry';
 import type { RemoteCursor } from '../../lib/useBoardSync';
+import type { UndoHistory } from '../../lib/useUndoHistory';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, visibleRect, type Viewport, type WorldRect } from '../../lib/viewing';
 import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../../types';
+import { iconShape } from '../../lib/shapeLibraries';
 import { icons } from './icons';
+import { ICON_DRAG_TYPE, LibraryPanel } from './LibraryPanel';
 import { PropertiesBar } from './PropertiesBar';
 import { ShapeView, textArea } from './ShapeView';
 
-export type Tool = 'select' | 'hand' | 'connector' | ShapeKind;
+export type Tool = 'select' | 'hand' | 'connector' | Exclude<ShapeKind, 'icon'>;
 
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
 
@@ -33,15 +36,11 @@ type Interaction =
     | { type: 'marquee'; start: Point; additive: boolean }
     | { type: 'connect'; from: string };
 
-interface HistoryEntry {
-    before: Record<string, BoardElement | null>;
-    after: Record<string, BoardElement | null>;
-}
-
 interface Props {
     elements: Elements;
     elementsRef: { current: Elements };
     change: (upserts: BoardElement[], deletes?: string[], persist?: boolean) => void;
+    history: UndoHistory;
     cursors: Record<number, RemoteCursor>;
     moveCursor: (x: number, y: number) => void;
     commentCounts: Record<string, number>;
@@ -96,6 +95,7 @@ export function Editor({
     elements,
     elementsRef,
     change,
+    history,
     cursors,
     moveCursor,
     commentCounts,
@@ -117,13 +117,13 @@ export function Editor({
     const onNavigateRef = useRef(onNavigate);
     const onViewChangeRef = useRef(onViewChange);
     const [tool, setTool] = useState<Tool>('select');
+    const [libraryOpen, setLibraryOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
     const [connectDraft, setConnectDraft] = useState<{ from: string; to: Point; target: string | null } | null>(null);
     const interaction = useRef<Interaction | null>(null);
     const spaceDown = useRef(false);
-    const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] });
     const clipboard = useRef<BoardElement[]>([]);
 
     viewportRef.current = viewport;
@@ -141,69 +141,7 @@ export function Editor({
         return { x: (clientX - (rect?.left ?? 0) - x) / zoom, y: (clientY - (rect?.top ?? 0) - y) / zoom };
     }, []);
 
-    const record = useCallback(
-        (before: Record<string, BoardElement | null>, after: Record<string, BoardElement | null>) => {
-            history.current.undo.push({ before, after });
-            history.current.redo = [];
-
-            if (history.current.undo.length > 200) {
-                history.current.undo.shift();
-            }
-        },
-        [],
-    );
-
-    /** Commit a change and remember it for undo... */
-    const commit = useCallback(
-        (upserts: BoardElement[], deletes: string[] = []) => {
-            const current = elementsRef.current;
-            const before: Record<string, BoardElement | null> = {};
-            const after: Record<string, BoardElement | null> = {};
-
-            upserts.forEach((element) => {
-                before[element.id] = current[element.id] ?? null;
-                after[element.id] = element;
-            });
-            deletes.forEach((id) => {
-                before[id] = current[id] ?? null;
-                after[id] = null;
-            });
-
-            record(before, after);
-            change(upserts, deletes);
-        },
-        [change, elementsRef, record],
-    );
-
-    const restore = useCallback(
-        (state: Record<string, BoardElement | null>) => {
-            const upserts = Object.values(state).filter((e): e is BoardElement => e !== null);
-            const deletes = Object.entries(state)
-                .filter(([, e]) => e === null)
-                .map(([id]) => id);
-
-            change(upserts, deletes);
-        },
-        [change],
-    );
-
-    const undo = useCallback(() => {
-        const entry = history.current.undo.pop();
-
-        if (entry) {
-            history.current.redo.push(entry);
-            restore(entry.before);
-        }
-    }, [restore]);
-
-    const redo = useCallback(() => {
-        const entry = history.current.redo.pop();
-
-        if (entry) {
-            history.current.undo.push(entry);
-            restore(entry.after);
-        }
-    }, [restore]);
+    const { record, commit, undo, redo, canUndo, canRedo } = history;
 
     const deleteSelection = useCallback(() => {
         if (selection.length === 0) {
@@ -393,6 +331,11 @@ export function Editor({
                 return;
             }
 
+            // Leave Space and Enter to activate a focused button, such as a library tile.
+            if ((event.key === ' ' || event.key === 'Enter') && target.closest('button')) {
+                return;
+            }
+
             const mod = event.metaKey || event.ctrlKey;
             const key = event.key.toLowerCase();
 
@@ -473,6 +416,11 @@ export function Editor({
                     commit(shapes.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
                 }
 
+                return;
+            }
+
+            if (!mod && !event.shiftKey && key === 'l') {
+                setLibraryOpen((open) => !open);
                 return;
             }
 
@@ -835,6 +783,27 @@ export function Editor({
         });
     }
 
+    function placeIcon(key: string, at?: Point) {
+        const rect = svgRef.current?.getBoundingClientRect();
+        const target =
+            at ?? toWorld((rect?.left ?? 0) + (rect?.width ?? 0) / 2, (rect?.top ?? 0) + (rect?.height ?? 0) / 2);
+        const created = iconShape(key, 0, 0);
+        const placed = { ...created, x: snap(target.x - created.w / 2), y: snap(target.y - created.h / 2) };
+
+        commit([placed]);
+        onSelectionChange([placed.id]);
+        setTool('select');
+    }
+
+    function onDrop(event: React.DragEvent<SVGSVGElement>) {
+        const key = event.dataTransfer.getData(ICON_DRAG_TYPE);
+
+        if (key) {
+            event.preventDefault();
+            placeIcon(key, toWorld(event.clientX, event.clientY));
+        }
+    }
+
     function exportSvg() {
         const svg = svgRef.current;
         const box = bounds(Object.values(elementsRef.current).filter(isShape));
@@ -874,6 +843,13 @@ export function Editor({
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onDoubleClick={onDoubleClick}
+                onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes(ICON_DRAG_TYPE)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'copy';
+                    }
+                }}
+                onDrop={onDrop}
             >
                 <defs>
                     <pattern
@@ -1067,7 +1043,24 @@ export function Editor({
                         </button>
                     ),
                 )}
+                {!readOnly && (
+                    <>
+                        <span className="mx-1.5 my-0.5 h-px bg-slate-200" />
+                        <button
+                            type="button"
+                            title="Shape libraries: AWS, Google Cloud, Azure, Kubernetes (L)"
+                            onClick={() => setLibraryOpen((open) => !open)}
+                            className={`rounded-lg p-2 ${libraryOpen ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                            {icons.library}
+                        </button>
+                    </>
+                )}
             </div>
+
+            {!readOnly && !presenting && libraryOpen && (
+                <LibraryPanel onPick={(key) => placeIcon(key)} onClose={() => setLibraryOpen(false)} />
+            )}
 
             {readOnly && !presenting && onComment && selectedElements.length === 1 && (
                 <div
@@ -1105,16 +1098,20 @@ export function Editor({
                         <button
                             type="button"
                             title="Undo (⌘Z)"
-                            className="rounded-lg p-1.5 hover:bg-slate-100"
+                            aria-label="Undo"
+                            className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent"
                             onClick={undo}
+                            disabled={!canUndo}
                         >
                             {icons.undo}
                         </button>
                         <button
                             type="button"
                             title="Redo (⇧⌘Z)"
-                            className="rounded-lg p-1.5 hover:bg-slate-100"
+                            aria-label="Redo"
+                            className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent"
                             onClick={redo}
+                            disabled={!canRedo}
                         >
                             {icons.redo}
                         </button>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 import type { Elements, ShapeElement } from '../types';
 import { shape } from './elements';
-import { fitRect, isWorldRect, slides, visibleRect } from './viewing';
+import { fitRect, isWorldRect, sameRect, slides, visibleRect } from './viewing';
 
 function frame(id: string, x: number, y: number, text = '', w = 400, h = 300): ShapeElement {
     return { ...shape('frame', x, y), id, x, y, w, h, text };
@@ -84,5 +84,13 @@ describe('isWorldRect', () => {
         expect(isWorldRect({ x: Number.NaN, y: 0, w: 10, h: 10 })).toBe(false);
         expect(isWorldRect({ x: '1', y: 0, w: 10, h: 10 })).toBe(false);
         expect(isWorldRect(null)).toBe(false);
+    });
+});
+
+describe('sameRect', () => {
+    it('compares areas by value', () => {
+        expect(sameRect({ x: 1, y: 2, w: 3, h: 4 }, { x: 1, y: 2, w: 3, h: 4 })).toBe(true);
+        expect(sameRect({ x: 1, y: 2, w: 3, h: 4 }, { x: 1, y: 2, w: 3, h: 5 })).toBe(false);
+        expect(sameRect(null, { x: 1, y: 2, w: 3, h: 4 })).toBe(false);
     });
 });

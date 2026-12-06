@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { User } from '../types';
 import { newId } from './elements';
-import { isWorldRect, type WorldRect } from './viewing';
+import { isWorldRect, sameRect, type WorldRect } from './viewing';
 
 export interface SlideInfo {
     index: number;
@@ -96,6 +96,12 @@ export function useFollow(boardId: number, me: User, members: User[]) {
     /** Called whenever this tab's view of the board changes; only whispered when someone is watching. */
     const publishView = useCallback(
         (rect: WorldRect) => {
+            // While following, pass the leader's area on unchanged (see onView): re-sending our own fitted view
+            // would grow a little on every hop, and two people following each other would zoom out forever.
+            if (leaderRef.current) {
+                return;
+            }
+
             rectRef.current = rect;
 
             const wait = SEND_EVERY - (performance.now() - lastSent.current);
@@ -151,6 +157,9 @@ export function useFollow(boardId: number, me: User, members: User[]) {
 
                 sendView();
             } else if (was) {
+                // Everyone who came along for the presentation stops following with it.
+                followersRef.current = {};
+                setFollowers({});
                 whisper('present-end', {});
             }
         },
@@ -187,6 +196,11 @@ export function useFollow(boardId: number, me: User, members: User[]) {
             const next = { user, client: message.from, rect: message.rect, slide };
             leaderRef.current = next;
             setLeader(next);
+
+            if (!sameRect(rectRef.current, message.rect)) {
+                rectRef.current = message.rect;
+                sendView();
+            }
         };
 
         const onFollow = (message: FollowMessage) => {
@@ -213,7 +227,9 @@ export function useFollow(boardId: number, me: User, members: User[]) {
             setPresenter((current) => (current?.client === message.from ? null : current));
 
             if (leaderRef.current?.client === message.from && leaderRef.current.slide) {
+                leaderRef.current = null;
                 setLeader(null);
+                whisper('follow', { target: null });
             }
         };
 

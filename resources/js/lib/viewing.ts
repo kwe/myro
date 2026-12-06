@@ -88,6 +88,10 @@ function readingOrder(frames: ShapeElement[]): ShapeElement[] {
     return rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
 }
 
+export function sameRect(a: WorldRect | null, b: WorldRect | null): boolean {
+    return a !== null && b !== null && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 export function isWorldRect(value: unknown): value is WorldRect {
     const rect = value as WorldRect | null;
 

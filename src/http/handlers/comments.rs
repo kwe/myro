@@ -3,7 +3,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 
 use crate::events::{CommentDeleted, CommentPosted};
-use crate::models::{Board, Comment, User};
+use crate::models::{Board, Comment, Role, User};
 
 #[laravel::input(fills = Comment)]
 #[validate(authenticated)]
@@ -19,7 +19,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewComment>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Commenter).await?;
 
     let comment = create!(Comment {
         board: &board,

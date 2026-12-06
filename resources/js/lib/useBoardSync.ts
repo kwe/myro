@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { echo } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { BoardElement, Elements, User } from '../types';
+import type { BoardElement, Elements, Member, Role, User } from '../types';
 import { isBoardElement, newId } from './elements';
 import { HttpError, sendJson } from './http';
 
@@ -30,6 +30,19 @@ interface CursorMessage {
     y: number;
 }
 
+interface WhisperMeta {
+    user_id?: string;
+}
+
+interface MembershipChanged {
+    user_id: number;
+    role: Role | null;
+}
+
+interface PresenceMember extends User {
+    role?: Role;
+}
+
 interface ChannelLike {
     whisper(event: string, data: Record<string, unknown>): unknown;
 }
@@ -44,7 +57,12 @@ const KEEPALIVE_BYTES = 60_000;
  * Keeps a board's elements in sync: applies local changes, relays them to collaborators through Reverb whispers,
  * and persists them to the server in debounced batches...
  */
-export function useBoardSync(boardId: number, me: User, initial: Elements) {
+export function useBoardSync(
+    boardId: number,
+    me: User,
+    initial: Elements,
+    access: { canEdit: boolean; members: Member[] },
+) {
     const [elements, setElements] = useState<Elements>(initial);
     const [members, setMembers] = useState<User[]>([]);
     const [cursors, setCursors] = useState<Record<string, RemoteCursor>>({});
@@ -61,6 +79,15 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
     const whisperTimer = useRef<number | undefined>(undefined);
     const lastCursor = useRef(0);
     const clientId = useRef(newId()).current;
+    const canEdit = useRef(access.canEdit);
+    const roles = useRef<Record<string, Role>>({});
+
+    canEdit.current = access.canEdit;
+
+    // The page's members come fresh from the database, so they win over what presence remembers from when someone joined...
+    useEffect(() => {
+        roles.current = Object.fromEntries(access.members.map((member) => [String(member.id), member.role]));
+    }, [access.members]);
 
     const apply = useCallback((upserts: BoardElement[], deletes: string[]) => {
         const next = { ...elementsRef.current };
@@ -196,6 +223,10 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
     /** Apply a change locally and share it; `persist` false is for in-progress drags that only need to be seen live... */
     const change = useCallback(
         (upserts: BoardElement[], deletes: string[] = [], persist = true) => {
+            if (!canEdit.current) {
+                return;
+            }
+
             apply(upserts, deletes);
 
             upserts.forEach((element) => {
@@ -252,19 +283,30 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
         channelRef.current = channel;
 
         channel
-            .here((list: User[]) => {
+            .here((list: PresenceMember[]) => {
+                list.forEach((member) => {
+                    if (member.role) {
+                        roles.current[String(member.id)] ??= member.role;
+                    }
+                });
                 setMembers(list);
                 void reconcile();
             })
-            .joining((member: User) => setMembers((list) => [...list.filter((m) => m.id !== member.id), member]))
+            .joining((member: PresenceMember) => {
+                if (member.role) {
+                    roles.current[String(member.id)] = member.role;
+                }
+                setMembers((list) => [...list.filter((m) => m.id !== member.id), member]);
+            })
             .leaving((member: User) => {
                 setMembers((list) => list.filter((m) => m.id !== member.id));
                 setCursors((all) =>
                     Object.fromEntries(Object.entries(all).filter(([, cursor]) => cursor.id !== member.id)),
                 );
             })
-            .listenForWhisper('ops', (message: OpsMessage) => {
-                if (message.from !== clientId) {
+            .listenForWhisper('ops', (message: OpsMessage, meta?: WhisperMeta) => {
+                // Reverb stamps each whisper with the sender's signed presence id, so edits from anyone but an editor are dropped...
+                if (message.from !== clientId && roles.current[meta?.user_id ?? ''] === 'editor') {
                     apply(
                         (message.upserts ?? []).filter(isBoardElement),
                         (message.deletes ?? []).filter((id) => typeof id === 'string'),
@@ -291,7 +333,22 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
                 }));
             })
             .listen('CommentPosted', () => router.reload({ only: ['comments'] }))
-            .listen('CommentDeleted', () => router.reload({ only: ['comments'] }));
+            .listen('CommentDeleted', () => router.reload({ only: ['comments'] }))
+            .listen('MembershipChanged', (event: MembershipChanged) => {
+                if (event.role) {
+                    roles.current[String(event.user_id)] = event.role;
+                } else {
+                    delete roles.current[String(event.user_id)];
+                }
+
+                if (event.user_id !== me.id) {
+                    router.reload({ only: ['members'] });
+                } else if (event.role) {
+                    router.reload();
+                } else {
+                    router.visit('/boards');
+                }
+            });
 
         // Presence only reports a user leaving once their last tab has gone, so each tab clears its own cursor...
         const clearCursor = () => channel.whisper('cursor-leave', { from: clientId });
@@ -303,14 +360,14 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
             channelRef.current = null;
             echo().leave(name);
         };
-    }, [boardId, clientId, apply, reconcile]);
+    }, [boardId, clientId, me.id, apply, reconcile]);
 
     useEffect(() => {
         disposed.current = false;
 
         const stashed = unstash(boardId);
 
-        if (stashed) {
+        if (stashed && canEdit.current) {
             change(Object.values(stashed.upserts), [...stashed.deletes]);
         }
 

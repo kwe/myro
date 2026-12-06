@@ -3,7 +3,7 @@ use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::Board;
+use crate::models::{Board, Membership};
 
 #[model]
 #[derive(Authenticatable)]
@@ -19,8 +19,8 @@ pub struct User {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
-    #[belongs_to_many(table = "board_user")]
-    pub boards: BelongsToMany<Board>,
+    #[belongs_to_many]
+    pub boards: BelongsToMany<Board, Membership>,
 }
 
 #[factory(User)]

@@ -9,12 +9,13 @@ pub fn routes(channel: &mut Channels) {
 }
 
 async fn board(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Option<Member>> {
-    if !board.has_member(&user).await? {
+    let Some(role) = board.role_of(&user).await? else {
         return Ok(None);
-    }
+    };
 
+    // Reverb stamps each whisper with this signed id, so collaborators can check the sender's role...
     Ok(Some(Member::new(
         user.id.to_string(),
-        json!({ "id": user.id, "name": user.name }),
+        json!({ "id": user.id, "name": user.name, "role": role }),
     )?))
 }

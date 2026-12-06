@@ -4,7 +4,7 @@ use laravel::http::NoContent;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::models::{Board, User};
+use crate::models::{Board, Role, User};
 use crate::support::elements;
 
 #[laravel::input]
@@ -29,7 +29,7 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(changes): Valid<ElementChanges>,
 ) -> laravel::Result<NoContent> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Editor).await?;
 
     let upserts = match elements::validated(changes.upserts) {
         Ok(upserts) => upserts,

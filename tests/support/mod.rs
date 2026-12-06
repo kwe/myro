@@ -1,4 +1,4 @@
-use app::models::{Board, User};
+use app::models::{Board, Role, User};
 use laravel::model::create;
 use laravel::str;
 use serde_json::{Value, json};
@@ -28,4 +28,12 @@ pub fn sticky(id: &str, text: &str) -> Value {
         "id": id, "type": "shape", "kind": "sticky", "x": 0, "y": 0, "w": 170, "h": 150,
         "text": text, "fill": "#fef08a", "stroke": "#1f2937", "fontSize": 15, "z": 1
     })
+}
+
+#[allow(dead_code)]
+pub async fn member_of(board: &Board, role: Role) -> laravel::Result<User> {
+    let user = User::factory().create().await?;
+    board.add_member(&user, role).await?;
+
+    Ok(user)
 }

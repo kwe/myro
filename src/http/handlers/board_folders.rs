@@ -2,7 +2,7 @@ use laravel::model::joined;
 use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 
-use crate::models::{Board, Folder, Membership, User};
+use crate::models::{Board, Folder, Membership, Role, User};
 
 #[laravel::input]
 pub struct MoveBoard {
@@ -29,7 +29,7 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<MoveBoard>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Viewer).await?;
 
     user.boards()
         .update_join_row(

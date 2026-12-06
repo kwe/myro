@@ -2,12 +2,14 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    board_elements, board_favorites, board_folders, board_invites, board_tags, boards, comments, folders,
-    registrations, sessions, welcome,
+    board_elements, board_favorites, board_folders, board_invites, board_members, board_public_links, board_tags,
+    boards, comments, folders, public_board_versions, public_boards, registrations, sessions, welcome,
 };
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
+    route.get("/public/{token}", public_boards::show);
+    route.get("/public/{token}/version", public_board_versions::show);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
@@ -41,6 +43,14 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/boards/{board}/comments/{comment}", comments::destroy)
             .scope_bindings();
+
+        route.patch("/boards/{board}/members/{user}", board_members::update);
+        route.delete("/boards/{board}/members/{user}", board_members::destroy);
+
+        route.post("/boards/{board}/invite", board_invites::store);
+        route.patch("/boards/{board}/invite", board_invites::update);
+        route.post("/boards/{board}/public-link", board_public_links::store);
+        route.delete("/boards/{board}/public-link", board_public_links::destroy);
 
         route.get("/invites/{token}", board_invites::show);
     });

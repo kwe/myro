@@ -5,9 +5,9 @@ use laravel::model::{Joined, create, update};
 use laravel::prelude::*;
 use laravel::str;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::models::{Board, Comment, Folder, Membership, User};
+use crate::models::{Board, Comment, Folder, Membership, Role, User};
 use crate::support::elements;
 
 #[laravel::input]
@@ -116,13 +116,13 @@ pub async fn store(
     })
     .await?;
 
-    board.members().attach(&user).await?;
+    board.add_member(&user, Role::Editor).await?;
 
     Ok(redirect!(show, &board))
 }
 
 pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    board.authorize_member(&user).await?;
+    let role = board.authorize(&user, Role::Viewer).await?;
 
     let comments = board
         .comments()
@@ -131,13 +131,45 @@ pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> lar
         .get()
         .await?;
 
-    let share_url = route!(crate::http::handlers::board_invites::show, &board.share_token)?;
+    let members: Vec<Value> = board
+        .members()
+        .joined()
+        .get()
+        .await?
+        .iter()
+        .map(|member| {
+            json!({
+                "id": member.id,
+                "name": member.name,
+                "role": member.join.role,
+                "is_owner": board.is_owned_by(member),
+            })
+        })
+        .collect();
+
     let is_owner = board.is_owned_by(&user);
+    let channel = board.channel();
+    let sharing = if is_owner { Some(sharing(&board)?) } else { None };
 
     Ok(inertia::render(
         "Boards/Show",
-        props! { board, comments, share_url, is_owner },
+        props! { board, comments, role, is_owner, members, sharing, channel },
     ))
+}
+
+/// Only the owner sees the links that let other people in...
+fn sharing(board: &Board) -> laravel::Result<Value> {
+    let invite_url = route!(crate::http::handlers::board_invites::show, &board.share_token)?;
+    let public_url = match &board.public_token {
+        Some(token) => Some(route!(crate::http::handlers::public_boards::show, token)?),
+        None => None,
+    };
+
+    Ok(json!({
+        "invite_url": invite_url,
+        "invite_role": board.invite_role,
+        "public_url": public_url,
+    }))
 }
 
 pub async fn update(
@@ -145,7 +177,7 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<RenameBoard>,
 ) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
+    board.authorize(&user, Role::Editor).await?;
 
     update!(board { ..input }).await?;
 
@@ -153,8 +185,7 @@ pub async fn update(
 }
 
 pub async fn destroy(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    board.authorize_member(&user).await?;
-    laravel::abort_unless(board.is_owned_by(&user), 403)?;
+    board.authorize_owner(&user).await?;
 
     board.delete().await?;
 

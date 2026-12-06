@@ -4,27 +4,32 @@ import { useMemo, useState } from 'react';
 
 import { CommentsPanel } from '../../components/board/CommentsPanel';
 import { Editor } from '../../components/board/Editor';
+import { ROLE_LABELS, ShareDialog } from '../../components/board/ShareDialog';
 import { icons } from '../../components/board/icons';
 import { Logo } from '../../components/Logo';
 import { initials, memberColor } from '../../lib/colors';
 import { useBoardSync, type SaveStatus } from '../../lib/useBoardSync';
-import type { Board, Comment, SharedProps, User } from '../../types';
+import type { Board, Comment, Member, Role, SharedProps, Sharing, User } from '../../types';
 
 interface Props {
     board: Board;
     comments: Comment[];
-    share_url: string;
+    role: Role;
     is_owner: boolean;
+    members: Member[];
+    sharing: Sharing | null;
+    channel: string;
 }
 
-export default function Show({ board, comments, share_url, is_owner }: Props) {
+export default function Show({ board, comments, role, is_owner, members, sharing, channel }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const me = auth.user as User;
-    const sync = useBoardSync(board.id, me, board.elements ?? {});
+    const canEdit = role === 'editor';
+    const sync = useBoardSync(board.id, me, board.elements ?? {}, { canEdit, members, channel });
     const [selection, setSelection] = useState<string[]>([]);
     const [commentsOpen, setCommentsOpen] = useState(comments.length > 0);
     const [name, setName] = useState(board.name);
-    const [copied, setCopied] = useState(false);
+    const [shareOpen, setShareOpen] = useState(false);
     const connection = useConnectionStatus();
 
     const commentCounts = useMemo(() => {
@@ -52,19 +57,13 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
     };
 
     const rename = () => {
-        if (name.trim() && name !== board.name) {
+        if (canEdit && name.trim() && name !== board.name) {
             router.patch(
                 `/boards/${board.id}`,
                 { name },
                 { preserveState: true, preserveScroll: true, only: ['board'] },
             );
         }
-    };
-
-    const share = async () => {
-        await navigator.clipboard.writeText(share_url);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2000);
     };
 
     const others = sync.members.filter((m) => m.id !== me.id);
@@ -82,12 +81,19 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                     <input
                         value={name}
                         onChange={(event) => setName(event.target.value)}
+                        readOnly={!canEdit}
                         onBlur={rename}
                         onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
                         className="w-64 rounded px-2 py-1 font-medium outline-none hover:bg-slate-100 focus:bg-slate-100"
                         aria-label="Board name"
                     />
-                    <SaveIndicator status={sync.status} connection={connection} />
+                    {canEdit ? (
+                        <SaveIndicator status={sync.status} connection={connection} />
+                    ) : (
+                        <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">
+                            {role === 'commenter' ? 'Comment only' : 'View only'}
+                        </span>
+                    )}
 
                     <div className="ml-auto flex items-center gap-3">
                         <div className="flex -space-x-2">
@@ -112,10 +118,11 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                         </button>
                         <button
                             type="button"
-                            onClick={() => void share()}
+                            onClick={() => setShareOpen(true)}
+                            title={is_owner ? undefined : `You ${ROLE_LABELS[role].toLowerCase()}`}
                             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
                         >
-                            {copied ? 'Invite link copied' : 'Share'}
+                            {is_owner ? 'Share' : 'Members'}
                         </button>
                     </div>
                 </header>
@@ -123,6 +130,7 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                 <div className="flex min-h-0 flex-1">
                     <div className="min-w-0 flex-1">
                         <Editor
+                            key={role}
                             elements={sync.elements}
                             elementsRef={sync.elementsRef}
                             change={sync.change}
@@ -132,6 +140,7 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                             selection={selection}
                             onSelectionChange={setSelection}
                             onComment={() => setCommentsOpen(true)}
+                            readOnly={!canEdit}
                         />
                     </div>
 
@@ -141,6 +150,7 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                             boardId={board.id}
                             me={me}
                             isOwner={is_owner}
+                            canComment={role !== 'viewer'}
                             comments={comments}
                             target={target}
                             elementLabel={elementLabel}
@@ -150,6 +160,16 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
                     )}
                 </div>
             </div>
+
+            {shareOpen && (
+                <ShareDialog
+                    boardId={board.id}
+                    me={me}
+                    members={members}
+                    sharing={sharing}
+                    onClose={() => setShareOpen(false)}
+                />
+            )}
         </>
     );
 }

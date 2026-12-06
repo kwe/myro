@@ -71,6 +71,7 @@ export interface Board {
 }
 
 export interface Membership {
+    role: Role;
     folder_id: number | null;
     favorited_at: string | null;
 }
@@ -102,4 +103,17 @@ export interface Comment {
     body: string;
     created_at: string;
     user?: User;
+}
+
+export type Role = 'viewer' | 'commenter' | 'editor';
+
+export interface Member extends User {
+    role: Role;
+    is_owner: boolean;
+}
+
+export interface Sharing {
+    invite_url: string;
+    invite_role: Role;
+    public_url: string | null;
 }

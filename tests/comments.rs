@@ -26,7 +26,7 @@ async fn members_can_comment_on_an_element(app: Application) -> laravel::Result<
     .await;
 
     broadcasts.assert_broadcasted_where::<CommentPosted>(|event| {
-        event.channels == [format!("presence-boards.{}", board.id)]
+        event.channels == [format!("presence-boards.{}.0", board.id)]
             && event.payload["comment"]["user"]["name"] == user.name.as_str()
     });
 

@@ -52,7 +52,8 @@ interface Props {
     commentCounts: Record<string, number>;
     selection: string[];
     onSelectionChange: (ids: string[]) => void;
-    onComment: () => void;
+    onComment?: () => void;
+    readOnly?: boolean;
 }
 
 const GRID = 10;
@@ -98,6 +99,7 @@ export function Editor({
     selection,
     onSelectionChange,
     onComment,
+    readOnly = false,
 }: Props) {
     const svgRef = useRef<SVGSVGElement>(null);
     const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
@@ -295,12 +297,16 @@ export function Editor({
         const onKeyDown = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement;
 
-            if (editingId || target.closest('input, textarea, select, [contenteditable]')) {
+            if (editingId || target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
                 return;
             }
 
             const mod = event.metaKey || event.ctrlKey;
             const key = event.key.toLowerCase();
+
+            if (readOnly && event.key !== 'Escape' && !(event.key === ' ' || (!mod && (key === 'v' || key === 'h')))) {
+                return;
+            }
 
             if (event.key === ' ') {
                 spaceDown.current = true;
@@ -490,14 +496,17 @@ export function Editor({
             return;
         }
 
-        if (hit.connectFrom || (tool === 'connector' && hit.id && isShape(elementsRef.current[hit.id]))) {
+        if (
+            !readOnly &&
+            (hit.connectFrom || (tool === 'connector' && hit.id && isShape(elementsRef.current[hit.id])))
+        ) {
             const from = hit.connectFrom ?? hit.id!;
             interaction.current = { type: 'connect', from };
             setConnectDraft({ from, to: world, target: null });
             return;
         }
 
-        if (hit.handle && selection.length === 1 && isShape(elementsRef.current[selection[0]])) {
+        if (!readOnly && hit.handle && selection.length === 1 && isShape(elementsRef.current[selection[0]])) {
             interaction.current = {
                 type: 'resize',
                 handle: hit.handle,
@@ -521,7 +530,7 @@ export function Editor({
 
             const moving = movableShapes(next);
 
-            if (moving.length > 0) {
+            if (moving.length > 0 && !readOnly) {
                 interaction.current = { type: 'move', start: world, originals: moving, moved: false };
             }
 
@@ -706,6 +715,10 @@ export function Editor({
     }
 
     function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
+        if (readOnly) {
+            return;
+        }
+
         // Pointer capture retargets the dblclick to the svg, so look up what is under the pointer instead...
         const hitId = document
             .elementsFromPoint(event.clientX, event.clientY)
@@ -876,7 +889,7 @@ export function Editor({
                         />
                     )}
 
-                    {singleShape && !editingId && (
+                    {singleShape && !editingId && !readOnly && (
                         <SelectionHandles
                             shape={singleShape}
                             zoom={viewport.zoom}
@@ -934,38 +947,70 @@ export function Editor({
             )}
 
             <div className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                {TOOLS.map(({ tool: t, label }) => (
-                    <button
-                        key={t}
-                        type="button"
-                        title={label}
-                        onClick={() => setTool(t)}
-                        className={`rounded-lg p-2 ${tool === t ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}
-                    >
-                        {icons[t]}
-                    </button>
-                ))}
+                {TOOLS.filter(({ tool: t }) => !readOnly || t === 'select' || t === 'hand').map(
+                    ({ tool: t, label }) => (
+                        <button
+                            key={t}
+                            type="button"
+                            title={label}
+                            onClick={() => setTool(t)}
+                            className={`rounded-lg p-2 ${tool === t ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                            {icons[t]}
+                        </button>
+                    ),
+                )}
             </div>
 
-            {selectedElements.length > 0 && !editingId && (
+            {readOnly && onComment && selectedElements.length === 1 && (
+                <div
+                    className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg"
+                    onPointerDown={(event) => event.stopPropagation()}
+                >
+                    <button
+                        type="button"
+                        onClick={onComment}
+                        className="flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-slate-100"
+                    >
+                        {icons.comment}
+                        Comments
+                    </button>
+                </div>
+            )}
+
+            {!readOnly && selectedElements.length > 0 && !editingId && (
                 <PropertiesBar
                     selection={selectedElements}
                     onChange={(updated) => commit(updated)}
                     onDelete={deleteSelection}
                     onDuplicate={() => duplicate(selectedElements)}
-                    onComment={onComment}
-                    canComment={selectedElements.length === 1}
+                    onComment={() => onComment?.()}
+                    canComment={Boolean(onComment) && selectedElements.length === 1}
                 />
             )}
 
             <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg">
-                <button type="button" title="Undo (⌘Z)" className="rounded-lg p-1.5 hover:bg-slate-100" onClick={undo}>
-                    {icons.undo}
-                </button>
-                <button type="button" title="Redo (⇧⌘Z)" className="rounded-lg p-1.5 hover:bg-slate-100" onClick={redo}>
-                    {icons.redo}
-                </button>
-                <span className="mx-1 h-5 w-px bg-slate-200" />
+                {!readOnly && (
+                    <>
+                        <button
+                            type="button"
+                            title="Undo (⌘Z)"
+                            className="rounded-lg p-1.5 hover:bg-slate-100"
+                            onClick={undo}
+                        >
+                            {icons.undo}
+                        </button>
+                        <button
+                            type="button"
+                            title="Redo (⇧⌘Z)"
+                            className="rounded-lg p-1.5 hover:bg-slate-100"
+                            onClick={redo}
+                        >
+                            {icons.redo}
+                        </button>
+                        <span className="mx-1 h-5 w-px bg-slate-200" />
+                    </>
+                )}
                 <button
                     type="button"
                     className="rounded-lg px-2 py-1 hover:bg-slate-100"

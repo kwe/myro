@@ -1,7 +1,7 @@
 mod support;
 
-use app::models::{Board, Folder, User};
-use laravel::model::create;
+use app::models::{Board, Folder, Membership, Role, User};
+use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -114,6 +114,36 @@ async fn non_members_cannot_organize_a_board(app: Application) -> laravel::Resul
         .json(json!({ "folder_id": null }))
         .await
         .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_organize_their_dashboard_but_cannot_retag_a_board(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let viewer = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    board
+        .members()
+        .attach((&viewer, joined!(Membership { role: Role::Viewer })))
+        .await?;
+
+    app.put(format!("/boards/{}/tags", board.id))
+        .acting_as(&viewer)
+        .json(json!({ "tags": [] }))
+        .await
+        .assert_forbidden();
+    app.post(format!("/boards/{}/favorite", board.id))
+        .acting_as(&viewer)
+        .await
+        .assert_redirect();
+
+    app.get("/boards?favorites=1")
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .has_count("boards", 1)
+        .equals("boards.0.join.role", "viewer");
 
     Ok(())
 }

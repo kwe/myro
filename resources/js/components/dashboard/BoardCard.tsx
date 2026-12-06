@@ -21,6 +21,7 @@ export function BoardCard({ board, folders, search }: Props) {
     const [tagError, setTagError] = useState<string | null>(null);
     const favorite = board.join.favorited_at !== null;
     const snippets = board.matches;
+    const canTag = board.join.role === 'editor';
     const isOwner = usePage<SharedProps>().props.auth.user?.id === board.user_id;
 
     const toggleFavorite = () => {
@@ -124,13 +125,15 @@ export function BoardCard({ board, folders, search }: Props) {
                             #<Highlight text={tag} term={search} />
                         </button>
                     ))}
-                    <button
-                        type="button"
-                        onClick={editTags}
-                        className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs text-slate-400 hover:border-slate-400 hover:text-slate-600"
-                    >
-                        {board.tags.length ? 'Edit tags' : '+ Tag'}
-                    </button>
+                    {canTag && (
+                        <button
+                            type="button"
+                            onClick={editTags}
+                            className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs text-slate-400 hover:border-slate-400 hover:text-slate-600"
+                        >
+                            {board.tags.length ? 'Edit tags' : '+ Tag'}
+                        </button>
+                    )}
                 </div>
             )}
 

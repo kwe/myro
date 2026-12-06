@@ -132,6 +132,26 @@ async fn element_changes_merge_without_touching_other_elements(app: Application)
 }
 
 #[laravel::test]
+async fn members_can_fetch_the_latest_elements(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let stranger = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+
+    app.get(format!("/boards/{}/elements", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path("elements.a.text", "API");
+
+    app.get(format!("/boards/{}/elements", board.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn invite_links_add_the_visitor_as_a_member(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let guest = User::factory().create().await?;

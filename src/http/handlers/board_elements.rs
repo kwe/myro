@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use laravel::http::NoContent;
 use laravel::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::models::{Board, User};
 
@@ -14,6 +14,12 @@ pub struct ElementChanges {
     #[serde(default)]
     #[validate(max_items(500))]
     pub deletes: Vec<String>,
+}
+
+pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    board.authorize_member(&user).await?;
+
+    Ok(Json(json!({ "elements": board.elements })))
 }
 
 pub async fn update(

@@ -22,6 +22,7 @@ pub fn routes(route: &mut Router) {
         route.patch("/boards/{board}", boards::update);
         route.delete("/boards/{board}", boards::destroy);
 
+        route.get("/boards/{board}/elements", board_elements::show);
         route.patch("/boards/{board}/elements", board_elements::update);
 
         route.post("/boards/{board}/comments", comments::store);

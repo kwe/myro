@@ -1,9 +1,9 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { DashboardBoard, Folder } from '../../types';
-import { matchingSnippets, visitBoards } from './filters';
+import type { DashboardBoard, Folder, SharedProps } from '../../types';
+import { visitBoards } from './filters';
 import { Highlight } from './Highlight';
 import { Star } from './Sidebar';
 
@@ -20,7 +20,8 @@ export function BoardCard({ board, folders, search }: Props) {
     const [tagText, setTagText] = useState('');
     const [tagError, setTagError] = useState<string | null>(null);
     const favorite = board.join.favorited_at !== null;
-    const snippets = matchingSnippets(board.elements ?? {}, search);
+    const snippets = board.matches;
+    const isOwner = usePage<SharedProps>().props.auth.user?.id === board.user_id;
 
     const toggleFavorite = () => {
         if (favorite) {
@@ -80,7 +81,7 @@ export function BoardCard({ board, folders, search }: Props) {
                     <Highlight text={board.name} term={search} />
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
-                    {Object.keys(board.elements ?? {}).length} elements · owned by {board.user?.name} · updated{' '}
+                    {board.element_count} elements · owned by {board.user?.name} · updated{' '}
                     {new Date(board.updated_at).toLocaleDateString()}
                 </div>
             </Link>
@@ -147,13 +148,15 @@ export function BoardCard({ board, folders, search }: Props) {
                         </option>
                     ))}
                 </select>
-                <button
-                    type="button"
-                    onClick={destroy}
-                    className="text-slate-400 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-red-600 focus:opacity-100 [@media(hover:none)]:opacity-100"
-                >
-                    Delete
-                </button>
+                {isOwner && (
+                    <button
+                        type="button"
+                        onClick={destroy}
+                        className="text-slate-400 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-red-600 focus:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                        Delete
+                    </button>
+                )}
             </div>
         </li>
     );

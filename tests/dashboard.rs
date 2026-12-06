@@ -43,6 +43,14 @@ async fn search_matches_board_names_tags_and_element_text(app: Application) -> l
             });
     }
 
+    app.get("/boards?q=payments")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("boards.0.element_count", 1)
+        .equals("boards.0.matches", json!(["Payments service"]))
+        .missing("boards.0.elements");
+
     Ok(())
 }
 

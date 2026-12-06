@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 
 import type { BoardFilters } from '../../types';
 
-export function visitBoards(filters: Partial<BoardFilters>) {
+export function visitBoards(filters: Partial<BoardFilters>, only?: string[]) {
     const query: Record<string, string> = {};
 
     if (filters.q) query.q = filters.q;
@@ -10,16 +10,5 @@ export function visitBoards(filters: Partial<BoardFilters>) {
     if (filters.tag) query.tag = filters.tag;
     if (filters.favorites) query.favorites = '1';
 
-    router.get('/boards', query, { preserveState: true, preserveScroll: true, replace: true });
-}
-
-export function matchingSnippets(elements: Record<string, { type: string; text?: string; label?: string }>, q: string) {
-    const needle = q.trim().toLowerCase();
-
-    if (!needle) return [];
-
-    return Object.values(elements)
-        .map((element) => (element.type === 'connector' ? element.label : element.text) ?? '')
-        .filter((text) => text.toLowerCase().includes(needle))
-        .slice(0, 3);
+    router.get('/boards', query, { preserveState: true, preserveScroll: true, replace: true, ...(only && { only }) });
 }

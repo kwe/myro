@@ -47,6 +47,29 @@ impl Board {
         )
     }
 
+    pub fn element_count(&self) -> usize {
+        self.elements.as_object().map_or(0, |elements| elements.len())
+    }
+
+    /// Shape text and connector labels containing the term, for showing why a board matched a search...
+    pub fn texts_matching(&self, term: &str, limit: usize) -> Vec<String> {
+        let needle = term.trim().to_lowercase();
+
+        if needle.is_empty() {
+            return Vec::new();
+        }
+
+        self.elements
+            .as_object()
+            .into_iter()
+            .flat_map(|elements| elements.values())
+            .filter_map(|element| element.get("text").or_else(|| element.get("label"))?.as_str())
+            .filter(|text| text.to_lowercase().contains(&needle))
+            .take(limit)
+            .map(String::from)
+            .collect()
+    }
+
     pub async fn has_member(&self, user: &User) -> laravel::Result<bool> {
         self.members().query().filter(User::id.eq(user.id)).exists().await
     }

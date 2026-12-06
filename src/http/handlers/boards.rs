@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
+use laravel::model::{Joined, create, update};
 use laravel::prelude::*;
 use laravel::str;
 use serde::Serialize;
@@ -75,11 +75,28 @@ pub async fn index(
         .get()
         .await?;
     let tags = user.board_tags().await?;
+    let boards: Vec<Value> = boards
+        .iter()
+        .map(|board| dashboard_card(board, &filters.q))
+        .collect::<Result<_, _>>()?;
 
     Ok(inertia::render(
         "Boards/Index",
         props! { boards, folders, tags, filters },
     ))
+}
+
+/// Cards carry an element count and matching snippets instead of the board's elements, which can be large...
+fn dashboard_card(board: &Joined<Board, Membership>, search: &str) -> laravel::Result<Value> {
+    let mut card = serde_json::to_value(board)?;
+
+    if let Some(card) = card.as_object_mut() {
+        card.remove("elements");
+        card.insert("element_count".into(), board.element_count().into());
+        card.insert("matches".into(), board.texts_matching(search, 3).into());
+    }
+
+    Ok(card)
 }
 
 pub async fn store(

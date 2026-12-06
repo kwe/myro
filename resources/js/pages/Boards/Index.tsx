@@ -102,7 +102,7 @@ function DashboardHeader({ filters, folders }: { filters: BoardFilters; folders:
     const changeSearch = (value: string) => {
         setSearch(value);
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => visitBoards({ ...filters, q: value }), 250);
+        timer.current = window.setTimeout(() => visitBoards({ ...filters, q: value }, ['boards', 'filters']), 250);
     };
 
     const title = filters.favorites

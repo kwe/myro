@@ -75,7 +75,11 @@ export interface Membership {
     favorited_at: string | null;
 }
 
-export type DashboardBoard = Board & { join: Membership };
+export type DashboardBoard = Omit<Board, 'elements'> & {
+    element_count: number;
+    matches: string[];
+    join: Membership;
+};
 
 export interface Folder {
     id: number;

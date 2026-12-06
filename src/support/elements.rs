@@ -28,6 +28,8 @@ struct Shape {
     z: f64,
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default)]
+    group_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +67,8 @@ struct Connector {
     from_port: Option<Port>,
     #[serde(default, rename = "toPort")]
     to_port: Option<Port>,
+    #[serde(default, rename = "groupId")]
+    group_id: Option<String>,
     z: f64,
 }
 
@@ -148,6 +152,13 @@ impl Element {
         }
     }
 
+    fn group_id(&self) -> Option<&str> {
+        match self {
+            Element::Shape(shape) => shape.group_id.as_deref(),
+            Element::Connector(connector) => connector.group_id.as_deref(),
+        }
+    }
+
     fn text_field(&self) -> &'static str {
         match self {
             Element::Shape(_) => "text",
@@ -157,6 +168,13 @@ impl Element {
 
     /// Why the element's values would break the canvas for everyone, if they would...
     fn problem(&self) -> Option<&'static str> {
+        if self
+            .group_id()
+            .is_some_and(|group| group.is_empty() || group.len() > 64)
+        {
+            return Some("Group IDs must be 1 to 64 characters.");
+        }
+
         match self {
             Element::Shape(shape) => {
                 if !(shape.w > 0.0 && shape.h > 0.0) {
@@ -316,6 +334,25 @@ mod tests {
         let mut no_key = icon(json!("aws:s3"));
         no_key.as_object_mut().unwrap().remove("icon");
         assert!(check(no_key).is_err());
+    }
+
+    #[test]
+    fn elements_can_belong_to_a_group() {
+        let mut shape = sticky();
+        shape["groupId"] = json!("g1");
+        assert!(check(shape).is_ok());
+
+        let connector = json!({
+            "id": "c", "type": "connector", "from": "a", "to": "b", "label": "", "stroke": "#4b5563",
+            "dashed": false, "arrow": "end", "routing": "smart", "groupId": "g1", "z": 1
+        });
+        assert!(validated(HashMap::from([("c".to_string(), connector)])).is_ok());
+
+        for group in [json!(""), json!(7), json!("g".repeat(65))] {
+            let mut shape = sticky();
+            shape["groupId"] = group.clone();
+            assert!(check(shape).is_err(), "{group} should be rejected");
+        }
     }
 
     #[test]

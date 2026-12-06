@@ -54,6 +54,8 @@ export interface ShapeElement {
     z: number;
     /** The `library:name` key of an icon shape's glyph. */
     icon?: string;
+    /** Elements sharing a group id are selected, moved and resized together. */
+    groupId?: string | null;
 }
 
 export type ArrowStyle = 'end' | 'both' | 'none';
@@ -74,6 +76,7 @@ export interface ConnectorElement {
     routing: Routing;
     fromPort?: Port | null;
     toPort?: Port | null;
+    groupId?: string | null;
     z: number;
 }
 

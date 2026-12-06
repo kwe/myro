@@ -336,3 +336,36 @@ async fn smart_connectors_keep_their_pinned_ports(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn grouping_and_ungrouping_replace_the_elements(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+    let url = format!("/boards/{}/elements", board.id);
+    let mut a = sticky("a", "API");
+    a["groupId"] = json!("g1");
+    let mut c = sticky("c", "Cache");
+    c["groupId"] = json!("g1");
+
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "upserts": { "a": a, "c": c } }))
+        .await
+        .assert_no_content();
+
+    let grouped = Board::find_or_fail(board.id).await?;
+    assert_eq!(grouped.elements["a"]["groupId"], "g1");
+    assert_eq!(grouped.elements["c"]["groupId"], "g1");
+
+    app.patch(&url)
+        .acting_as(&user)
+        .json(json!({ "upserts": { "a": sticky("a", "API"), "c": sticky("c", "Cache") } }))
+        .await
+        .assert_no_content();
+
+    let ungrouped = Board::find_or_fail(board.id).await?;
+    assert!(ungrouped.elements["a"].get("groupId").is_none());
+    assert!(ungrouped.elements["c"].get("groupId").is_none());
+
+    Ok(())
+}

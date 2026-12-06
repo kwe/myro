@@ -9,11 +9,24 @@ interface Props {
     onDelete: () => void;
     onDuplicate: () => void;
     onArrange: (direction: LayoutDirection) => void;
+    /** Left out when the selection can't be grouped or ungrouped. */
+    onGroup?: () => void;
+    onUngroup?: () => void;
     onComment: () => void;
     canComment: boolean;
 }
 
-export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onArrange, onComment, canComment }: Props) {
+export function PropertiesBar({
+    selection,
+    onChange,
+    onDelete,
+    onDuplicate,
+    onArrange,
+    onGroup,
+    onUngroup,
+    onComment,
+    canComment,
+}: Props) {
     const shapes = selection.filter(isShape);
     const connectors = selection.filter(isConnector);
     const allSticky = shapes.length > 0 && shapes.every((s) => s.kind === 'sticky');
@@ -139,6 +152,16 @@ export function PropertiesBar({ selection, onChange, onDelete, onDuplicate, onAr
             )}
 
             <Divider />
+            {onGroup && (
+                <IconButton title="Group (⌘G)" onClick={onGroup}>
+                    {icons.group}
+                </IconButton>
+            )}
+            {onUngroup && (
+                <IconButton title="Ungroup (⇧⌘G)" onClick={onUngroup}>
+                    {icons.ungroup}
+                </IconButton>
+            )}
             <IconButton title="Duplicate (⌘D)" onClick={onDuplicate}>
                 {icons.duplicate}
             </IconButton>

@@ -121,6 +121,20 @@ export const icons = {
             <path d="M9 19v1h11V9h-1" />
         </Icon>
     ),
+    group: (
+        <Icon>
+            <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="3 2.5" />
+            <rect x="6.5" y="6.5" width="6" height="5" rx="1" />
+            <rect x="11.5" y="12.5" width="6" height="5" rx="1" />
+        </Icon>
+    ),
+    ungroup: (
+        <Icon>
+            <rect x="3" y="3" width="8" height="7" rx="1" />
+            <rect x="13" y="14" width="8" height="7" rx="1" />
+            <path d="M15 4h5v5M4 15v5h5" strokeDasharray="2 2" />
+        </Icon>
+    ),
     duplicate: (
         <Icon>
             <rect x="8" y="8" width="12" height="12" rx="1.5" />

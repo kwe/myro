@@ -117,3 +117,12 @@ export interface Sharing {
     invite_role: Role;
     public_url: string | null;
 }
+
+export interface Snapshot {
+    id: number;
+    board_id: number;
+    user_id: number;
+    name: string;
+    created_at: string;
+    user?: User;
+}

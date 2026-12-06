@@ -4,6 +4,7 @@ pub mod board_folders;
 pub mod board_invites;
 pub mod board_members;
 pub mod board_public_links;
+pub mod board_snapshots;
 pub mod board_tags;
 pub mod boards;
 pub mod comments;

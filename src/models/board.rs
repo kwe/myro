@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Comment, User};
+use crate::models::{Comment, Snapshot, User};
 
 /// What a member may do on a board, from least to most; the board's owner is always an editor...
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
@@ -52,6 +52,8 @@ pub struct Board {
     pub members: BelongsToMany<User, Membership>,
     #[has_many]
     pub comments: HasMany<Comment>,
+    #[has_many]
+    pub snapshots: HasMany<Snapshot>,
 }
 
 impl Board {

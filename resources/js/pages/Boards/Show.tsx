@@ -4,11 +4,13 @@ import { useMemo, useState } from 'react';
 
 import { CommentsPanel } from '../../components/board/CommentsPanel';
 import { Editor } from '../../components/board/Editor';
+import { HistoryPanel } from '../../components/board/HistoryPanel';
 import { ROLE_LABELS, ShareDialog } from '../../components/board/ShareDialog';
 import { icons } from '../../components/board/icons';
 import { Logo } from '../../components/Logo';
 import { initials, memberColor } from '../../lib/colors';
 import { useBoardSync, type SaveStatus } from '../../lib/useBoardSync';
+import { useUndoHistory } from '../../lib/useUndoHistory';
 import type { Board, Comment, Member, Role, SharedProps, Sharing, User } from '../../types';
 
 interface Props {
@@ -26,6 +28,8 @@ export default function Show({ board, comments, role, is_owner, members, sharing
     const me = auth.user as User;
     const canEdit = role === 'editor';
     const sync = useBoardSync(board.id, me, board.elements ?? {}, { canEdit, members, channel });
+    const history = useUndoHistory(sync.elementsRef, sync.change);
+    const [historyOpen, setHistoryOpen] = useState(false);
     const [selection, setSelection] = useState<string[]>([]);
     const [commentsOpen, setCommentsOpen] = useState(comments.length > 0);
     const [name, setName] = useState(board.name);
@@ -110,6 +114,15 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                         </div>
                         <button
                             type="button"
+                            onClick={() => setHistoryOpen((open) => !open)}
+                            title="Version history"
+                            aria-label="Version history"
+                            className={`rounded-lg p-1.5 ${historyOpen ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
+                        >
+                            {icons.history}
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => setCommentsOpen((open) => !open)}
                             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${commentsOpen ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
                         >
@@ -134,6 +147,7 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             elements={sync.elements}
                             elementsRef={sync.elementsRef}
                             change={sync.change}
+                            history={history}
                             cursors={sync.cursors}
                             moveCursor={sync.moveCursor}
                             commentCounts={commentCounts}
@@ -156,6 +170,21 @@ export default function Show({ board, comments, role, is_owner, members, sharing
                             elementLabel={elementLabel}
                             onFocusElement={(id) => setSelection([id])}
                             onClose={() => setCommentsOpen(false)}
+                        />
+                    )}
+
+                    {historyOpen && (
+                        <HistoryPanel
+                            boardId={board.id}
+                            me={me}
+                            isOwner={is_owner}
+                            canEdit={canEdit}
+                            currentElements={() => sync.elementsRef.current}
+                            onRestore={(elements) => {
+                                setSelection([]);
+                                history.restore(elements);
+                            }}
+                            onClose={() => setHistoryOpen(false)}
                         />
                     )}
                 </div>

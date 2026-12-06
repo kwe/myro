@@ -131,4 +131,10 @@ export const icons = {
             <path d="M20 9H10a6 6 0 000 12h3" />
         </Icon>
     ),
+    history: (
+        <Icon>
+            <path d="M3 12a9 9 0 103-6.7L3 8" />
+            <path d="M3 3v5h5M12 7v5l3 3" />
+        </Icon>
+    ),
 };

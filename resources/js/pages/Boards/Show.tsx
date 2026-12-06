@@ -29,7 +29,7 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
     const [name, setName] = useState(board.name);
     const [copied, setCopied] = useState(false);
     const connection = useConnectionStatus();
-    const follow = useFollow(board.id, me, sync.members);
+    const follow = useFollow(`boards.${board.id}`, me, sync.members);
     const [slideIndex, setSlideIndex] = useState<number | null>(null);
     const fullscreen = useRef(false);
 
@@ -79,6 +79,10 @@ export default function Show({ board, comments, share_url, is_owner }: Props) {
         }
 
         const onKeyDown = (event: KeyboardEvent) => {
+            if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog]')) {
+                return;
+            }
+
             const keys: Record<string, () => void> = {
                 ArrowRight: () => step(1),
                 ArrowDown: () => step(1),

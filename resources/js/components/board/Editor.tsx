@@ -1,0 +1,1252 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { flushSync } from 'react-dom';
+
+import { memberColor } from '../../lib/colors';
+import {
+    bounds,
+    connector as newConnector,
+    connectorsTouching,
+    isConnector,
+    isShape,
+    layered,
+    newId,
+    nextZ,
+    shape as newShape,
+} from '../../lib/elements';
+import { connectorPath, intersects, normalizeRect, type Point } from '../../lib/geometry';
+import type { RemoteCursor } from '../../lib/useBoardSync';
+import type { BoardElement, ConnectorElement, Elements, ShapeElement, ShapeKind } from '../../types';
+import { icons } from './icons';
+import { PropertiesBar } from './PropertiesBar';
+import { ShapeView, textArea } from './ShapeView';
+
+export type Tool = 'select' | 'hand' | 'connector' | ShapeKind;
+
+interface Viewport {
+    x: number;
+    y: number;
+    zoom: number;
+}
+
+type Handle = 'nw' | 'ne' | 'sw' | 'se';
+
+type Interaction =
+    | { type: 'pan'; start: Point; origin: Viewport }
+    | { type: 'move'; start: Point; originals: ShapeElement[]; moved: boolean }
+    | { type: 'resize'; handle: Handle; start: Point; original: ShapeElement }
+    | { type: 'marquee'; start: Point; additive: boolean }
+    | { type: 'connect'; from: string };
+
+interface HistoryEntry {
+    before: Record<string, BoardElement | null>;
+    after: Record<string, BoardElement | null>;
+}
+
+interface Props {
+    elements: Elements;
+    elementsRef: { current: Elements };
+    change: (upserts: BoardElement[], deletes?: string[], persist?: boolean) => void;
+    cursors: Record<number, RemoteCursor>;
+    moveCursor: (x: number, y: number) => void;
+    commentCounts: Record<string, number>;
+    selection: string[];
+    onSelectionChange: (ids: string[]) => void;
+    onComment: () => void;
+}
+
+const GRID = 10;
+const snap = (value: number) => Math.round(value / GRID) * GRID;
+
+const TOOLS: { tool: Tool; label: string; key: string }[] = [
+    { tool: 'select', label: 'Select (V)', key: 'v' },
+    { tool: 'hand', label: 'Pan (H)', key: 'h' },
+    { tool: 'sticky', label: 'Sticky note (S)', key: 's' },
+    { tool: 'text', label: 'Text (T)', key: 't' },
+    { tool: 'rect', label: 'Rectangle (R)', key: 'r' },
+    { tool: 'rounded', label: 'Service / rounded box (B)', key: 'b' },
+    { tool: 'ellipse', label: 'Ellipse (O)', key: 'o' },
+    { tool: 'diamond', label: 'Decision (D)', key: 'd' },
+    { tool: 'hexagon', label: 'Gateway / hexagon (X)', key: 'x' },
+    { tool: 'cylinder', label: 'Database (Y)', key: 'y' },
+    { tool: 'cloud', label: 'Cloud (U)', key: 'u' },
+    { tool: 'person', label: 'Actor (P)', key: 'p' },
+    { tool: 'frame', label: 'Frame / group (F)', key: 'f' },
+    { tool: 'connector', label: 'Connector (C)', key: 'c' },
+];
+
+const MARKER_COLORS = [
+    '#1f2937',
+    '#4b5563',
+    '#6366f1',
+    '#0284c7',
+    '#16a34a',
+    '#ca8a04',
+    '#ea580c',
+    '#dc2626',
+    '#9333ea',
+    '#9ca3af',
+];
+
+export function Editor({
+    elements,
+    elementsRef,
+    change,
+    cursors,
+    moveCursor,
+    commentCounts,
+    selection,
+    onSelectionChange,
+    onComment,
+}: Props) {
+    const svgRef = useRef<SVGSVGElement>(null);
+    const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+    const viewportRef = useRef(viewport);
+    const [tool, setTool] = useState<Tool>('select');
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [draft, setDraft] = useState('');
+    const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+    const [connectDraft, setConnectDraft] = useState<{ from: string; to: Point; target: string | null } | null>(null);
+    const interaction = useRef<Interaction | null>(null);
+    const spaceDown = useRef(false);
+    const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] });
+    const clipboard = useRef<BoardElement[]>([]);
+
+    viewportRef.current = viewport;
+
+    const selected = useMemo(() => new Set(selection), [selection]);
+    const layers = useMemo(() => layered(elements), [elements]);
+    const selectedElements = selection.map((id) => elements[id]).filter((e): e is BoardElement => Boolean(e));
+
+    const toWorld = useCallback((clientX: number, clientY: number): Point => {
+        const rect = svgRef.current?.getBoundingClientRect();
+        const { x, y, zoom } = viewportRef.current;
+
+        return { x: (clientX - (rect?.left ?? 0) - x) / zoom, y: (clientY - (rect?.top ?? 0) - y) / zoom };
+    }, []);
+
+    const record = useCallback(
+        (before: Record<string, BoardElement | null>, after: Record<string, BoardElement | null>) => {
+            history.current.undo.push({ before, after });
+            history.current.redo = [];
+
+            if (history.current.undo.length > 200) {
+                history.current.undo.shift();
+            }
+        },
+        [],
+    );
+
+    /** Commit a change and remember it for undo... */
+    const commit = useCallback(
+        (upserts: BoardElement[], deletes: string[] = []) => {
+            const current = elementsRef.current;
+            const before: Record<string, BoardElement | null> = {};
+            const after: Record<string, BoardElement | null> = {};
+
+            upserts.forEach((element) => {
+                before[element.id] = current[element.id] ?? null;
+                after[element.id] = element;
+            });
+            deletes.forEach((id) => {
+                before[id] = current[id] ?? null;
+                after[id] = null;
+            });
+
+            record(before, after);
+            change(upserts, deletes);
+        },
+        [change, elementsRef, record],
+    );
+
+    const restore = useCallback(
+        (state: Record<string, BoardElement | null>) => {
+            const upserts = Object.values(state).filter((e): e is BoardElement => e !== null);
+            const deletes = Object.entries(state)
+                .filter(([, e]) => e === null)
+                .map(([id]) => id);
+
+            change(upserts, deletes);
+        },
+        [change],
+    );
+
+    const undo = useCallback(() => {
+        const entry = history.current.undo.pop();
+
+        if (entry) {
+            history.current.redo.push(entry);
+            restore(entry.before);
+        }
+    }, [restore]);
+
+    const redo = useCallback(() => {
+        const entry = history.current.redo.pop();
+
+        if (entry) {
+            history.current.undo.push(entry);
+            restore(entry.after);
+        }
+    }, [restore]);
+
+    const deleteSelection = useCallback(() => {
+        if (selection.length === 0) {
+            return;
+        }
+
+        const ids = new Set(selection);
+        const attached = connectorsTouching(elementsRef.current, ids).map((c) => c.id);
+
+        commit(
+            [],
+            [...new Set([...selection, ...attached])].filter((id) => elementsRef.current[id]),
+        );
+        onSelectionChange([]);
+    }, [commit, elementsRef, onSelectionChange, selection]);
+
+    const duplicate = useCallback(
+        (source: BoardElement[], offset = 20) => {
+            const idMap = new Map<string, string>();
+            const copies: BoardElement[] = [];
+
+            source.filter(isShape).forEach((s) => {
+                const id = newId();
+                idMap.set(s.id, id);
+                copies.push({ ...s, id, x: s.x + offset, y: s.y + offset, z: nextZ() });
+            });
+            source.filter(isConnector).forEach((c) => {
+                const from = idMap.get(c.from);
+                const to = idMap.get(c.to);
+
+                if (from && to) {
+                    copies.push({ ...c, id: newId(), from, to, z: nextZ() });
+                }
+            });
+
+            if (copies.length > 0) {
+                commit(copies);
+                onSelectionChange(copies.map((c) => c.id));
+            }
+        },
+        [commit, onSelectionChange],
+    );
+
+    const fitToContent = useCallback(() => {
+        const box = bounds(Object.values(elementsRef.current).filter(isShape));
+        const rect = svgRef.current?.getBoundingClientRect();
+
+        if (!box || !rect) {
+            setViewport({ x: (rect?.width ?? 0) / 2 - 200, y: 120, zoom: 1 });
+            return;
+        }
+
+        const padding = 80;
+        const zoom = Math.min(
+            1.25,
+            Math.max(0.2, Math.min((rect.width - padding * 2) / box.w, (rect.height - padding * 2) / box.h)),
+        );
+
+        setViewport({
+            zoom,
+            x: rect.width / 2 - (box.x + box.w / 2) * zoom,
+            y: rect.height / 2 - (box.y + box.h / 2) * zoom,
+        });
+    }, [elementsRef]);
+
+    const zoomBy = useCallback((factor: number, anchor?: Point) => {
+        setViewport((vp) => {
+            const rect = svgRef.current?.getBoundingClientRect();
+            const point = anchor ?? { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 };
+            const zoom = Math.min(4, Math.max(0.1, vp.zoom * factor));
+            const scale = zoom / vp.zoom;
+
+            return { zoom, x: point.x - (point.x - vp.x) * scale, y: point.y - (point.y - vp.y) * scale };
+        });
+    }, []);
+
+    useEffect(() => {
+        fitToContent();
+    }, [fitToContent]);
+
+    useEffect(() => {
+        const svg = svgRef.current;
+
+        if (!svg) {
+            return;
+        }
+
+        const onWheel = (event: WheelEvent) => {
+            event.preventDefault();
+
+            if (event.ctrlKey || event.metaKey) {
+                const rect = svg.getBoundingClientRect();
+                zoomBy(Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+            } else {
+                setViewport((vp) => ({ ...vp, x: vp.x - event.deltaX, y: vp.y - event.deltaY }));
+            }
+        };
+
+        svg.addEventListener('wheel', onWheel, { passive: false });
+
+        return () => svg.removeEventListener('wheel', onWheel);
+    }, [zoomBy]);
+
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement;
+
+            if (editingId || target.closest('input, textarea, select, [contenteditable]')) {
+                return;
+            }
+
+            const mod = event.metaKey || event.ctrlKey;
+            const key = event.key.toLowerCase();
+
+            if (event.key === ' ') {
+                spaceDown.current = true;
+                event.preventDefault();
+                return;
+            }
+
+            if (mod && key === 'z') {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    redo();
+                } else {
+                    undo();
+                }
+                return;
+            }
+
+            if (mod && key === 'y') {
+                event.preventDefault();
+                redo();
+                return;
+            }
+
+            if (mod && key === 'd') {
+                event.preventDefault();
+                duplicate(selectedElements);
+                return;
+            }
+
+            if (mod && key === 'c') {
+                clipboard.current = selectedElements;
+                return;
+            }
+
+            if (mod && key === 'v') {
+                duplicate(clipboard.current, 40);
+                return;
+            }
+
+            if (mod && key === 'a') {
+                event.preventDefault();
+                onSelectionChange(Object.keys(elementsRef.current));
+                return;
+            }
+
+            if (event.key === 'Delete' || event.key === 'Backspace') {
+                event.preventDefault();
+                deleteSelection();
+                return;
+            }
+
+            if (event.key === 'Escape') {
+                onSelectionChange([]);
+                setTool('select');
+                return;
+            }
+
+            if (event.key === 'Enter' && selection.length === 1) {
+                event.preventDefault();
+                startEditing(selection[0]);
+                return;
+            }
+
+            if (event.key.startsWith('Arrow') && selection.length > 0) {
+                event.preventDefault();
+                const step = event.shiftKey ? GRID * 5 : GRID;
+                const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+                const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+                commit(selectedElements.filter(isShape).map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })));
+                return;
+            }
+
+            if (!mod) {
+                const match = TOOLS.find((t) => t.key === key);
+
+                if (match) {
+                    setTool(match.tool);
+                }
+            }
+        };
+
+        const onKeyUp = (event: KeyboardEvent) => {
+            if (event.key === ' ') {
+                spaceDown.current = false;
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keyup', onKeyUp);
+
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('keyup', onKeyUp);
+        };
+    });
+
+    function startEditing(id: string) {
+        const element = elementsRef.current[id];
+
+        if (!element) {
+            return;
+        }
+
+        // Render the editor right away so fast typists don't lose their first keystrokes...
+        flushSync(() => {
+            setEditingId(id);
+            setDraft(element.type === 'shape' ? element.text : element.label);
+        });
+    }
+
+    function finishEditing() {
+        const element = editingId ? elementsRef.current[editingId] : undefined;
+
+        if (element?.type === 'shape' && element.text !== draft) {
+            commit([{ ...element, text: draft }]);
+        } else if (element?.type === 'connector' && element.label !== draft) {
+            commit([{ ...element, label: draft }]);
+        }
+
+        setEditingId(null);
+    }
+
+    function hitElement(target: EventTarget | null): { id?: string; handle?: Handle; connectFrom?: string } {
+        const node = target as Element | null;
+        const handle = node?.closest('[data-handle]');
+        const connect = node?.closest('[data-connect-from]');
+        const element = node?.closest('[data-id]');
+
+        return {
+            handle: (handle?.getAttribute('data-handle') as Handle | null) ?? undefined,
+            connectFrom: connect?.getAttribute('data-connect-from') ?? undefined,
+            id: element?.getAttribute('data-id') ?? undefined,
+        };
+    }
+
+    function shapeAt(clientX: number, clientY: number, except?: string): string | null {
+        const nodes = document.elementsFromPoint(clientX, clientY);
+
+        for (const node of nodes) {
+            const id = node.closest('[data-id]')?.getAttribute('data-id');
+
+            if (id && id !== except && isShape(elementsRef.current[id])) {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    function onPointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+        if (editingId) {
+            finishEditing();
+        }
+
+        const world = toWorld(event.clientX, event.clientY);
+        const hit = hitElement(event.target);
+
+        svgRef.current?.setPointerCapture(event.pointerId);
+
+        if (event.button === 1 || tool === 'hand' || spaceDown.current) {
+            interaction.current = {
+                type: 'pan',
+                start: { x: event.clientX, y: event.clientY },
+                origin: viewportRef.current,
+            };
+            return;
+        }
+
+        if (tool !== 'select' && tool !== 'connector') {
+            const created = newShape(tool, 0, 0);
+            const placed = { ...created, x: snap(world.x - created.w / 2), y: snap(world.y - created.h / 2) };
+
+            commit([placed]);
+            onSelectionChange([placed.id]);
+            setTool('select');
+
+            if (tool === 'sticky' || tool === 'text') {
+                setEditingId(placed.id);
+                setDraft('');
+            }
+
+            return;
+        }
+
+        if (hit.connectFrom || (tool === 'connector' && hit.id && isShape(elementsRef.current[hit.id]))) {
+            const from = hit.connectFrom ?? hit.id!;
+            interaction.current = { type: 'connect', from };
+            setConnectDraft({ from, to: world, target: null });
+            return;
+        }
+
+        if (hit.handle && selection.length === 1 && isShape(elementsRef.current[selection[0]])) {
+            interaction.current = {
+                type: 'resize',
+                handle: hit.handle,
+                start: world,
+                original: elementsRef.current[selection[0]] as ShapeElement,
+            };
+            return;
+        }
+
+        if (hit.id && elementsRef.current[hit.id]) {
+            const id = hit.id;
+            let next = selection;
+
+            if (event.shiftKey) {
+                next = selected.has(id) ? selection.filter((s) => s !== id) : [...selection, id];
+            } else if (!selected.has(id)) {
+                next = [id];
+            }
+
+            onSelectionChange(next);
+
+            const moving = movableShapes(next);
+
+            if (moving.length > 0) {
+                interaction.current = { type: 'move', start: world, originals: moving, moved: false };
+            }
+
+            return;
+        }
+
+        if (!event.shiftKey) {
+            onSelectionChange([]);
+        }
+
+        interaction.current = { type: 'marquee', start: world, additive: event.shiftKey };
+    }
+
+    /** Shapes that move together: the selection, plus anything sitting inside a selected frame... */
+    function movableShapes(ids: string[]): ShapeElement[] {
+        const current = elementsRef.current;
+        const chosen = new Map<string, ShapeElement>();
+
+        ids.forEach((id) => {
+            const element = current[id];
+
+            if (!isShape(element)) {
+                return;
+            }
+
+            chosen.set(id, element);
+
+            if (element.kind === 'frame') {
+                Object.values(current).forEach((other) => {
+                    if (
+                        isShape(other) &&
+                        other.id !== id &&
+                        other.x >= element.x &&
+                        other.y >= element.y &&
+                        other.x + other.w <= element.x + element.w &&
+                        other.y + other.h <= element.y + element.h
+                    ) {
+                        chosen.set(other.id, other);
+                    }
+                });
+            }
+        });
+
+        return [...chosen.values()];
+    }
+
+    function onPointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+        const world = toWorld(event.clientX, event.clientY);
+        moveCursor(world.x, world.y);
+
+        const current = interaction.current;
+
+        if (!current) {
+            return;
+        }
+
+        switch (current.type) {
+            case 'pan':
+                setViewport({
+                    ...current.origin,
+                    x: current.origin.x + event.clientX - current.start.x,
+                    y: current.origin.y + event.clientY - current.start.y,
+                });
+                break;
+            case 'move': {
+                const dx = snap(world.x - current.start.x);
+                const dy = snap(world.y - current.start.y);
+
+                if (dx !== 0 || dy !== 0 || current.moved) {
+                    current.moved = true;
+                    change(
+                        current.originals.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })),
+                        [],
+                        false,
+                    );
+                }
+                break;
+            }
+            case 'resize':
+                change(
+                    [resized(current.original, current.handle, world.x - current.start.x, world.y - current.start.y)],
+                    [],
+                    false,
+                );
+                break;
+            case 'marquee':
+                setMarquee(normalizeRect(current.start, world));
+                break;
+            case 'connect':
+                setConnectDraft({
+                    from: current.from,
+                    to: world,
+                    target: shapeAt(event.clientX, event.clientY, current.from),
+                });
+                break;
+        }
+    }
+
+    function onPointerUp(event: ReactPointerEvent<SVGSVGElement>) {
+        const current = interaction.current;
+        const world = toWorld(event.clientX, event.clientY);
+
+        interaction.current = null;
+        svgRef.current?.releasePointerCapture(event.pointerId);
+
+        if (!current) {
+            return;
+        }
+
+        if (current.type === 'move' && current.moved) {
+            const dx = snap(world.x - current.start.x);
+            const dy = snap(world.y - current.start.y);
+            const before = Object.fromEntries(current.originals.map((s) => [s.id, s]));
+            const moved = current.originals.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy }));
+
+            record(before, Object.fromEntries(moved.map((s) => [s.id, s])));
+            change(moved);
+        }
+
+        if (current.type === 'resize') {
+            const result = resized(
+                current.original,
+                current.handle,
+                world.x - current.start.x,
+                world.y - current.start.y,
+            );
+
+            record({ [result.id]: current.original }, { [result.id]: result });
+            change([result]);
+        }
+
+        if (current.type === 'marquee') {
+            const rect = normalizeRect(current.start, world);
+
+            if (rect.w > 3 || rect.h > 3) {
+                const hits = Object.values(elementsRef.current)
+                    .filter(isShape)
+                    .filter(
+                        (s) =>
+                            intersects(s, rect) &&
+                            (s.kind !== 'frame' ||
+                                (s.x >= rect.x &&
+                                    s.y >= rect.y &&
+                                    s.x + s.w <= rect.x + rect.w &&
+                                    s.y + s.h <= rect.y + rect.h)),
+                    )
+                    .map((s) => s.id);
+
+                onSelectionChange(current.additive ? [...new Set([...selection, ...hits])] : hits);
+            }
+
+            setMarquee(null);
+        }
+
+        if (current.type === 'connect') {
+            const target = shapeAt(event.clientX, event.clientY, current.from);
+
+            if (target) {
+                const created = newConnector(current.from, target);
+                commit([created]);
+                onSelectionChange([created.id]);
+            } else if (tool !== 'connector') {
+                const from = elementsRef.current[current.from];
+
+                if (isShape(from) && from.kind !== 'frame' && from.kind !== 'text') {
+                    const placed = {
+                        ...from,
+                        id: newId(),
+                        text: '',
+                        z: nextZ(),
+                        x: snap(world.x - from.w / 2),
+                        y: snap(world.y - from.h / 2),
+                    };
+                    const created = newConnector(from.id, placed.id);
+                    commit([placed, created]);
+                    onSelectionChange([placed.id]);
+                }
+            }
+
+            setConnectDraft(null);
+        }
+    }
+
+    function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
+        // Pointer capture retargets the dblclick to the svg, so look up what is under the pointer instead...
+        const hitId = document
+            .elementsFromPoint(event.clientX, event.clientY)
+            .map((node) => node.closest('[data-id]')?.getAttribute('data-id'))
+            .find((id) => id && elementsRef.current[id]);
+
+        if (hitId) {
+            startEditing(hitId);
+            return;
+        }
+
+        const world = toWorld(event.clientX, event.clientY);
+        const sticky = newShape('sticky', 0, 0);
+        const placed = { ...sticky, x: snap(world.x - sticky.w / 2), y: snap(world.y - sticky.h / 2) };
+
+        commit([placed]);
+        onSelectionChange([placed.id]);
+        flushSync(() => {
+            setEditingId(placed.id);
+            setDraft('');
+        });
+    }
+
+    function exportSvg() {
+        const svg = svgRef.current;
+        const box = bounds(Object.values(elementsRef.current).filter(isShape));
+
+        if (!svg || !box) {
+            return;
+        }
+
+        const clone = svg.cloneNode(true) as SVGSVGElement;
+        const content = clone.querySelector('[data-layer="content"]');
+        clone.querySelectorAll('[data-export="skip"]').forEach((node) => node.remove());
+        content?.setAttribute('transform', '');
+        clone.setAttribute('viewBox', `${box.x - 40} ${box.y - 60} ${box.w + 80} ${box.h + 120}`);
+        clone.setAttribute('width', String(box.w + 80));
+        clone.setAttribute('height', String(box.h + 120));
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+
+        const blob = new Blob([clone.outerHTML], { type: 'image/svg+xml' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'myro-board.svg';
+        link.click();
+        URL.revokeObjectURL(link.href);
+    }
+
+    const editing = editingId ? elements[editingId] : undefined;
+    const single = selection.length === 1 ? elements[selection[0]] : undefined;
+    const singleShape = isShape(single) ? single : undefined;
+    const cursorClass = tool === 'hand' ? 'cursor-grab' : tool === 'select' ? 'cursor-default' : 'cursor-crosshair';
+
+    return (
+        <div className="relative h-full w-full overflow-hidden bg-slate-50">
+            <svg
+                ref={svgRef}
+                className={`h-full w-full touch-none select-none ${cursorClass}`}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onDoubleClick={onDoubleClick}
+            >
+                <defs>
+                    <pattern
+                        id="grid"
+                        width={20 * viewport.zoom}
+                        height={20 * viewport.zoom}
+                        patternUnits="userSpaceOnUse"
+                        x={viewport.x}
+                        y={viewport.y}
+                    >
+                        <circle cx={1} cy={1} r={1} fill="#cbd5e1" />
+                    </pattern>
+                    <filter id="sticky-shadow" x="-10%" y="-10%" width="130%" height="140%">
+                        <feDropShadow dx="0" dy="2" stdDeviation="3" floodOpacity="0.15" />
+                    </filter>
+                    {MARKER_COLORS.map((color) => (
+                        <g key={color}>
+                            <marker
+                                id={`arrow-end-${color.slice(1)}`}
+                                viewBox="0 0 10 10"
+                                refX="9"
+                                refY="5"
+                                markerWidth="8"
+                                markerHeight="8"
+                                orient="auto"
+                            >
+                                <path d="M 0 0 L 10 5 L 0 10 z" fill={color} />
+                            </marker>
+                            <marker
+                                id={`arrow-start-${color.slice(1)}`}
+                                viewBox="0 0 10 10"
+                                refX="1"
+                                refY="5"
+                                markerWidth="8"
+                                markerHeight="8"
+                                orient="auto"
+                            >
+                                <path d="M 10 0 L 0 5 L 10 10 z" fill={color} />
+                            </marker>
+                        </g>
+                    ))}
+                </defs>
+
+                <rect width="100%" height="100%" fill="url(#grid)" data-export="skip" />
+
+                <g data-layer="content" transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`}>
+                    {layers.frames.map((frame) => (
+                        <g key={frame.id}>
+                            <ShapeView
+                                shape={frame}
+                                selected={selected.has(frame.id)}
+                                editing={editingId === frame.id}
+                                commentCount={commentCounts[frame.id] ?? 0}
+                            />
+                            <g
+                                data-id={frame.id}
+                                transform={`translate(${frame.x} ${frame.y})`}
+                                className="cursor-move"
+                            >
+                                <rect
+                                    width={frame.w}
+                                    height={frame.h}
+                                    rx={10}
+                                    fill="none"
+                                    stroke="transparent"
+                                    strokeWidth={14}
+                                    pointerEvents="stroke"
+                                />
+                                <rect
+                                    x={0}
+                                    y={-28}
+                                    width={Math.max(frame.w * 0.6, 80)}
+                                    height={26}
+                                    fill="transparent"
+                                />
+                            </g>
+                        </g>
+                    ))}
+
+                    {layers.connectors.map((c) => (
+                        <ConnectorView
+                            key={c.id}
+                            connector={c}
+                            elements={elements}
+                            selected={selected.has(c.id)}
+                            editing={editingId === c.id}
+                        />
+                    ))}
+
+                    {layers.shapes.map((s) => (
+                        <ShapeView
+                            key={s.id}
+                            shape={s}
+                            selected={selected.has(s.id)}
+                            editing={editingId === s.id}
+                            commentCount={commentCounts[s.id] ?? 0}
+                        />
+                    ))}
+
+                    {connectDraft && (
+                        <DraftConnector
+                            elements={elements}
+                            from={connectDraft.from}
+                            to={connectDraft.to}
+                            target={connectDraft.target}
+                        />
+                    )}
+
+                    {singleShape && !editingId && (
+                        <SelectionHandles
+                            shape={singleShape}
+                            zoom={viewport.zoom}
+                            showConnect={singleShape.kind !== 'frame'}
+                        />
+                    )}
+
+                    {marquee && (
+                        <rect
+                            {...{ x: marquee.x, y: marquee.y, width: marquee.w, height: marquee.h }}
+                            fill="rgba(99,102,241,0.08)"
+                            stroke="#6366f1"
+                            strokeWidth={1}
+                            vectorEffect="non-scaling-stroke"
+                            data-export="skip"
+                        />
+                    )}
+
+                    {Object.values(cursors).map((cursor) => (
+                        <g
+                            key={cursor.id}
+                            transform={`translate(${cursor.x} ${cursor.y}) scale(${1 / viewport.zoom})`}
+                            pointerEvents="none"
+                            data-export="skip"
+                            className="transition-transform duration-75"
+                        >
+                            <path
+                                d="M0 0 L0 16 L4.5 12 L8 19 L10.5 18 L7 11 L13 11 Z"
+                                fill={memberColor(cursor.id)}
+                                stroke="#fff"
+                                strokeWidth={1.2}
+                            />
+                            <foreignObject x={12} y={16} width={160} height={24}>
+                                <span
+                                    className="rounded px-1.5 py-0.5 text-[11px] font-medium text-white"
+                                    style={{ background: memberColor(cursor.id) }}
+                                >
+                                    {cursor.name}
+                                </span>
+                            </foreignObject>
+                        </g>
+                    ))}
+                </g>
+            </svg>
+
+            {editing && (
+                <TextEditor
+                    element={editing}
+                    elements={elements}
+                    viewport={viewport}
+                    value={draft}
+                    onChange={setDraft}
+                    onDone={finishEditing}
+                />
+            )}
+
+            <div className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                {TOOLS.map(({ tool: t, label }) => (
+                    <button
+                        key={t}
+                        type="button"
+                        title={label}
+                        onClick={() => setTool(t)}
+                        className={`rounded-lg p-2 ${tool === t ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}
+                    >
+                        {icons[t]}
+                    </button>
+                ))}
+            </div>
+
+            {selectedElements.length > 0 && !editingId && (
+                <PropertiesBar
+                    selection={selectedElements}
+                    onChange={(updated) => commit(updated)}
+                    onDelete={deleteSelection}
+                    onDuplicate={() => duplicate(selectedElements)}
+                    onComment={onComment}
+                    canComment={selectedElements.length === 1}
+                />
+            )}
+
+            <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-600 shadow-lg">
+                <button type="button" title="Undo (⌘Z)" className="rounded-lg p-1.5 hover:bg-slate-100" onClick={undo}>
+                    {icons.undo}
+                </button>
+                <button type="button" title="Redo (⇧⌘Z)" className="rounded-lg p-1.5 hover:bg-slate-100" onClick={redo}>
+                    {icons.redo}
+                </button>
+                <span className="mx-1 h-5 w-px bg-slate-200" />
+                <button
+                    type="button"
+                    className="rounded-lg px-2 py-1 hover:bg-slate-100"
+                    onClick={() => zoomBy(1 / 1.2)}
+                >
+                    −
+                </button>
+                <button
+                    type="button"
+                    className="w-14 rounded-lg px-1 py-1 tabular-nums hover:bg-slate-100"
+                    onClick={fitToContent}
+                    title="Fit to content"
+                >
+                    {Math.round(viewport.zoom * 100)}%
+                </button>
+                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={() => zoomBy(1.2)}>
+                    +
+                </button>
+                <span className="mx-1 h-5 w-px bg-slate-200" />
+                <button type="button" className="rounded-lg px-2 py-1 hover:bg-slate-100" onClick={exportSvg}>
+                    Export SVG
+                </button>
+            </div>
+
+            {Object.keys(elements).length === 0 && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    <div className="rounded-xl bg-white/80 px-6 py-4 text-center text-sm text-slate-500 shadow-sm">
+                        Pick a shape on the left and click the canvas, or double-click anywhere to add a sticky note.
+                        <br />
+                        Drag from a shape&apos;s blue dots to connect it to another shape.
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function resized(original: ShapeElement, handle: Handle, dx: number, dy: number): ShapeElement {
+    const min = 30;
+    let { x, y, w, h } = original;
+
+    if (handle.includes('e')) {
+        w = Math.max(min, snap(original.w + dx));
+    }
+    if (handle.includes('s')) {
+        h = Math.max(min, snap(original.h + dy));
+    }
+    if (handle.includes('w')) {
+        w = Math.max(min, snap(original.w - dx));
+        x = original.x + original.w - w;
+    }
+    if (handle.includes('n')) {
+        h = Math.max(min, snap(original.h - dy));
+        y = original.y + original.h - h;
+    }
+
+    return { ...original, x, y, w, h };
+}
+
+function markerColor(color: string): string {
+    return MARKER_COLORS.includes(color) ? color.slice(1) : '4b5563';
+}
+
+function ConnectorView({
+    connector,
+    elements,
+    selected,
+    editing,
+}: {
+    connector: ConnectorElement;
+    elements: Elements;
+    selected: boolean;
+    editing: boolean;
+}) {
+    const from = elements[connector.from];
+    const to = elements[connector.to];
+
+    if (!isShape(from) || !isShape(to)) {
+        return null;
+    }
+
+    const { d, mid } = connectorPath(connector, from, to);
+    const color = markerColor(connector.stroke);
+
+    return (
+        <g data-id={connector.id} className="cursor-pointer">
+            <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
+            <path
+                d={d}
+                fill="none"
+                stroke={selected ? '#6366f1' : connector.stroke}
+                strokeWidth={selected ? 2.5 : 1.75}
+                strokeDasharray={connector.dashed ? '6 5' : undefined}
+                markerEnd={connector.arrow !== 'none' ? `url(#arrow-end-${color})` : undefined}
+                markerStart={connector.arrow === 'both' ? `url(#arrow-start-${color})` : undefined}
+                vectorEffect="non-scaling-stroke"
+            />
+            {connector.label && !editing && (
+                <foreignObject x={mid.x - 80} y={mid.y - 12} width={160} height={24} pointerEvents="none">
+                    <div className="flex h-full items-center justify-center">
+                        <span className="rounded bg-slate-50 px-1.5 text-xs leading-5 text-slate-700">
+                            {connector.label}
+                        </span>
+                    </div>
+                </foreignObject>
+            )}
+        </g>
+    );
+}
+
+function DraftConnector({
+    elements,
+    from,
+    to,
+    target,
+}: {
+    elements: Elements;
+    from: string;
+    to: Point;
+    target: string | null;
+}) {
+    const source = elements[from];
+    const destination = target ? elements[target] : undefined;
+
+    if (!isShape(source)) {
+        return null;
+    }
+
+    const start = { x: source.x + source.w / 2, y: source.y + source.h / 2 };
+
+    return (
+        <g pointerEvents="none" data-export="skip">
+            {isShape(destination) && (
+                <rect
+                    x={destination.x - 4}
+                    y={destination.y - 4}
+                    width={destination.w + 8}
+                    height={destination.h + 8}
+                    rx={6}
+                    fill="none"
+                    stroke="#6366f1"
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                />
+            )}
+            <line
+                x1={start.x}
+                y1={start.y}
+                x2={to.x}
+                y2={to.y}
+                stroke="#6366f1"
+                strokeWidth={2}
+                strokeDasharray="5 4"
+                vectorEffect="non-scaling-stroke"
+                markerEnd="url(#arrow-end-6366f1)"
+            />
+        </g>
+    );
+}
+
+function SelectionHandles({ shape, zoom, showConnect }: { shape: ShapeElement; zoom: number; showConnect: boolean }) {
+    const size = 9 / zoom;
+    const corners: [Handle, number, number][] = [
+        ['nw', shape.x, shape.y],
+        ['ne', shape.x + shape.w, shape.y],
+        ['sw', shape.x, shape.y + shape.h],
+        ['se', shape.x + shape.w, shape.y + shape.h],
+    ];
+    const offset = 22 / zoom;
+    const dots: [number, number][] = [
+        [shape.x + shape.w / 2, shape.y - offset],
+        [shape.x + shape.w + offset, shape.y + shape.h / 2],
+        [shape.x + shape.w / 2, shape.y + shape.h + offset],
+        [shape.x - offset, shape.y + shape.h / 2],
+    ];
+
+    return (
+        <g data-export="skip">
+            {corners.map(([handle, x, y]) => (
+                <rect
+                    key={handle}
+                    data-handle={handle}
+                    x={x - size / 2}
+                    y={y - size / 2}
+                    width={size}
+                    height={size}
+                    fill="#fff"
+                    stroke="#6366f1"
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                    className={handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}
+                />
+            ))}
+            {showConnect &&
+                dots.map(([x, y], i) => (
+                    <g key={i} data-connect-from={shape.id} className="cursor-crosshair">
+                        <circle cx={x} cy={y} r={11 / zoom} fill="transparent" />
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={5 / zoom}
+                            fill="#6366f1"
+                            stroke="#fff"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                        />
+                    </g>
+                ))}
+        </g>
+    );
+}
+
+function TextEditor({
+    element,
+    elements,
+    viewport,
+    value,
+    onChange,
+    onDone,
+}: {
+    element: BoardElement;
+    elements: Elements;
+    viewport: Viewport;
+    value: string;
+    onChange: (value: string) => void;
+    onDone: () => void;
+}) {
+    const ref = useRef<HTMLTextAreaElement>(null);
+
+    useLayoutEffect(() => {
+        const field = ref.current;
+        field?.focus();
+        field?.select();
+
+        const frame = requestAnimationFrame(() => {
+            if (document.activeElement !== field) {
+                field?.focus();
+            }
+        });
+
+        return () => cancelAnimationFrame(frame);
+    }, [element.id]);
+
+    let box: { x: number; y: number; w: number; h: number };
+    let fontSize = 13;
+
+    if (element.type === 'shape') {
+        const area = textArea(element);
+        box = { x: element.x + area.x, y: element.y + area.y, w: area.w, h: Math.max(area.h, 28) };
+        fontSize = element.fontSize;
+    } else {
+        const from = elements[element.from];
+        const to = elements[element.to];
+
+        if (!isShape(from) || !isShape(to)) {
+            return null;
+        }
+
+        const { mid } = connectorPath(element, from, to);
+        box = { x: mid.x - 80, y: mid.y - 14, w: 160, h: 28 };
+    }
+
+    return (
+        <textarea
+            ref={ref}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onBlur={onDone}
+            onKeyDown={(event) => {
+                if (
+                    event.key === 'Escape' ||
+                    (event.key === 'Enter' && (event.metaKey || event.ctrlKey || element.type === 'connector'))
+                ) {
+                    event.preventDefault();
+                    onDone();
+                }
+            }}
+            placeholder={element.type === 'connector' ? 'Label' : 'Type…'}
+            className={`absolute resize-none rounded border border-indigo-400 bg-white/95 p-1 leading-snug shadow outline-none ${element.type === 'shape' && element.kind === 'sticky' ? 'text-left' : 'text-center'}`}
+            style={{
+                left: viewport.x + box.x * viewport.zoom,
+                top: viewport.y + box.y * viewport.zoom,
+                width: box.w * viewport.zoom,
+                height: box.h * viewport.zoom,
+                fontSize: fontSize * viewport.zoom,
+            }}
+        />
+    );
+}

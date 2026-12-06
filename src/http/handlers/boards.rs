@@ -1,0 +1,97 @@
+use std::collections::HashMap;
+
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::str;
+use serde_json::Value;
+
+use crate::models::{Board, Comment, User};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewBoard {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[serde(default)]
+    pub elements: HashMap<String, Value>,
+}
+
+#[laravel::input(fills = Board)]
+#[validate(authenticated)]
+pub struct RenameBoard {
+    #[validate(required, max_length(120))]
+    pub name: String,
+}
+
+#[laravel::auth::page(home)]
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let boards = user
+        .boards()
+        .query()
+        .with(Board::user)
+        .latest(Board::updated_at)
+        .get()
+        .await?;
+
+    Ok(inertia::render("Boards/Index", props! { boards }))
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewBoard>,
+) -> laravel::Result<Redirect> {
+    let elements = Value::Object(input.elements.into_iter().collect());
+
+    let board = create!(Board {
+        user: &user,
+        name: &input.name,
+        elements,
+        share_token: str::random(40),
+    })
+    .await?;
+
+    board.members().attach(&user).await?;
+
+    Ok(redirect!(show, &board))
+}
+
+pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    board.authorize_member(&user).await?;
+
+    let comments = board
+        .comments()
+        .with(Comment::user)
+        .oldest(Comment::created_at)
+        .get()
+        .await?;
+
+    let share_url = route!(crate::http::handlers::board_invites::show, &board.share_token)?;
+    let is_owner = board.is_owned_by(&user);
+
+    Ok(inertia::render(
+        "Boards/Show",
+        props! { board, comments, share_url, is_owner },
+    ))
+}
+
+pub async fn update(
+    mut board: Board,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<RenameBoard>,
+) -> laravel::Result<Redirect> {
+    board.authorize_member(&user).await?;
+
+    update!(board { ..input }).await?;
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    board.authorize_member(&user).await?;
+    laravel::abort_unless(board.is_owned_by(&user), 403)?;
+
+    board.delete().await?;
+
+    Ok(redirect!(index))
+}

@@ -1,0 +1,194 @@
+mod support;
+
+use app::models::{Board, User};
+use laravel::testing::prelude::*;
+
+use support::board_for;
+
+#[laravel::test]
+async fn guests_are_sent_to_login(app: Application) {
+    app.get("/boards").await.assert_redirect_to("/login");
+}
+
+#[laravel::test]
+async fn members_see_their_boards(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    board_for(&user).await?;
+
+    app.get("/boards")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Boards/Index")
+        .equals("boards.0.name", "Platform");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_board_from_a_template_stores_its_elements(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/boards")
+        .acting_as(&user)
+        .json(json!({
+            "name": "Checkout",
+            "elements": { "x1": { "id": "x1", "type": "shape", "kind": "sticky", "text": "hello" } }
+        }))
+        .await
+        .assert_redirect();
+
+    let board = Board::query()
+        .filter(Board::name.eq("Checkout"))
+        .first()
+        .await?
+        .expect("board was created");
+
+    assert_eq!(board.user_id, user.id);
+    assert_eq!(board.elements["x1"]["text"], "hello");
+    assert!(board.has_member(&user).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_board_needs_a_name(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/boards")
+        .acting_as(&user)
+        .json(json!({ "name": "" }))
+        .await
+        .assert_invalid(&["name"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_can_open_a_board(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    app.get(format!("/boards/{}", board.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Boards/Show")
+        .equals("board.elements.a.text", "API")
+        .equals("is_owner", true)
+        .has("share_url")
+        .missing("board.share_token");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn non_members_cannot_see_a_board(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let stranger = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+
+    app.get(format!("/boards/{}", board.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&stranger)
+        .json(json!({ "deletes": ["a"] }))
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn element_changes_merge_without_touching_other_elements(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let board = board_for(&user).await?;
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&user)
+        .json(json!({
+            "upserts": { "c": { "id": "c", "type": "connector", "from": "a", "to": "b", "label": "SQL" } },
+            "deletes": []
+        }))
+        .await
+        .assert_no_content();
+
+    app.patch(format!("/boards/{}/elements", board.id))
+        .acting_as(&user)
+        .json(json!({ "deletes": ["b"] }))
+        .await
+        .assert_no_content();
+
+    let board = Board::find_or_fail(board.id).await?;
+
+    assert_eq!(board.elements["a"]["text"], "API");
+    assert_eq!(board.elements["c"]["label"], "SQL");
+    assert!(board.elements.get("b").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_can_fetch_the_latest_elements(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let stranger = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+
+    app.get(format!("/boards/{}/elements", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path("elements.a.text", "API");
+
+    app.get(format!("/boards/{}/elements", board.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invite_links_add_the_visitor_as_a_member(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let guest = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+
+    app.get(format!("/invites/{}", board.share_token))
+        .acting_as(&guest)
+        .await
+        .assert_redirect_to(format!("/boards/{}", board.id));
+
+    assert!(board.has_member(&guest).await?);
+
+    app.get("/invites/not-a-real-token")
+        .acting_as(&guest)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_owner_can_delete_a_board(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let member = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    board.members().attach(&member).await?;
+
+    app.delete(format!("/boards/{}", board.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.delete(format!("/boards/{}", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    app.assert_database_missing("boards", json!({ "id": board.id })).await;
+
+    Ok(())
+}

@@ -15,17 +15,22 @@ export default defineConfig({
         singleQuote: true,
         ignorePatterns: ['**/*.md', 'resources/views/**'],
     },
-    plugins: lazyPlugins(() => [
-        laravel({
-            input: 'resources/js/app.tsx',
-            refresh: ['resources/views/**'],
-            // The Rust server uses HTTP by default.
-            detectTls: false,
-        }),
-        inertia(),
-        react(),
-        tailwindcss(),
-    ]),
+    // Unit tests need none of the app plugins, and laravel-vite-plugin refuses to start a dev server under CI.
+    plugins: lazyPlugins(() =>
+        process.env.VITEST
+            ? []
+            : [
+                  laravel({
+                      input: 'resources/js/app.tsx',
+                      refresh: ['resources/views/**'],
+                      // The Rust server uses HTTP by default.
+                      detectTls: false,
+                  }),
+                  inertia(),
+                  react(),
+                  tailwindcss(),
+              ],
+    ),
     server: {
         host: 'localhost',
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.

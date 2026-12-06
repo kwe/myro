@@ -11,6 +11,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .alter("boards", |table| {
             table.string("invite_role").length(16).default("editor");
             table.string("public_token").length(40).nullable().unique();
+            table.integer("channel_epoch").default(0);
         })
         .await
 }

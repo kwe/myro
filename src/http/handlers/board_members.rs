@@ -1,5 +1,5 @@
 use laravel::broadcast;
-use laravel::model::joined;
+use laravel::model::{joined, update};
 use laravel::prelude::*;
 
 use crate::events::MembershipChanged;
@@ -35,7 +35,7 @@ pub async fn update(
 
 /// The owner removes someone, or a member leaves on their own...
 pub async fn destroy(
-    board: Board,
+    mut board: Board,
     member: User,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Redirect> {
@@ -45,7 +45,10 @@ pub async fn destroy(
 
     board.members().detach(&member).await?;
 
+    // Tell everyone on the old channel, then move the board to a new one the removed member can't join...
     announce(&board, &member, None).await?;
+    let channel_epoch = board.channel_epoch + 1;
+    update!(board { channel_epoch }).await?;
 
     if member.id == user.id {
         return Ok(redirect!(boards::index));
@@ -57,6 +60,7 @@ pub async fn destroy(
 pub async fn announce(board: &Board, member: &User, role: Option<Role>) -> laravel::Result<()> {
     broadcast::event(MembershipChanged {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         user_id: member.id,
         role,
     })

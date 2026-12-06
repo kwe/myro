@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { initials, memberColor } from '../../lib/colors';
 import type { Member, Role, Sharing, User } from '../../types';
@@ -31,6 +31,13 @@ export function ShareDialog({ boardId, me, members, sharing, onClose }: Props) {
         router.delete(`/boards/${boardId}/members/${member.id}`, { ...visitOptions, only: ['members'] });
 
     const leave = () => router.delete(`/boards/${boardId}/members/${me.id}`);
+
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+        window.addEventListener('keydown', onKeyDown);
+
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [onClose]);
 
     return (
         <div

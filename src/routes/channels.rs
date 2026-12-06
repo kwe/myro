@@ -1,14 +1,29 @@
 use laravel::broadcast::{Channels, Member};
 use laravel::prelude::*;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::models::{Board, User};
 
 pub fn routes(channel: &mut Channels) {
-    channel.presence("boards.{board}", board);
+    channel.presence("boards.{board}.{epoch}", board);
 }
 
-async fn board(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Option<Member>> {
+#[derive(Deserialize)]
+struct BoardChannel {
+    epoch: u64,
+}
+
+/// A stale epoch is refused so someone removed from the board can't rejoin the channel it used before...
+async fn board(
+    board: Board,
+    Params(channel): Params<BoardChannel>,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Option<Member>> {
+    if channel.epoch != board.channel_epoch {
+        return Ok(None);
+    }
+
     let Some(role) = board.role_of(&user).await? else {
         return Ok(None);
     };

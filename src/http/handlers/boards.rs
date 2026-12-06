@@ -88,11 +88,12 @@ pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> lar
         .collect();
 
     let is_owner = board.is_owned_by(&user);
+    let channel = board.channel();
     let sharing = if is_owner { Some(sharing(&board)?) } else { None };
 
     Ok(inertia::render(
         "Boards/Show",
-        props! { board, comments, role, is_owner, members, sharing },
+        props! { board, comments, role, is_owner, members, sharing, channel },
     ))
 }
 

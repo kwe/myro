@@ -113,7 +113,7 @@ async fn invite_links_grant_the_role_the_owner_picked(app: Application) -> larav
 
     assert_eq!(board.role_of(&guest).await?, Some(Role::Commenter));
     broadcasts.assert_broadcasted_where::<MembershipChanged>(|event| {
-        event.channels == [format!("presence-boards.{}", board.id)]
+        event.channels == [format!("presence-boards.{}.0", board.id)]
             && event.payload["user_id"] == guest.id
             && event.payload["role"] == "commenter"
     });
@@ -304,6 +304,57 @@ async fn regenerating_a_public_link_retires_the_old_one(app: Application) -> lar
     assert_ne!(first, second);
     app.get(format!("/public/{first}")).await.assert_not_found();
     app.get(format!("/public/{second}")).await.assert_ok();
+
+    Ok(())
+}
+
+/// Channel authorization needs a real broadcaster to sign with, even though the broadcasts themselves are faked...
+fn app_with_reverb() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("BROADCAST_CONNECTION", "reverb"),
+            ("REVERB_APP_ID", "myro"),
+            ("REVERB_APP_KEY", "myro-key"),
+            ("REVERB_APP_SECRET", "secret"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = app_with_reverb)]
+async fn removing_a_member_moves_the_board_to_a_new_realtime_channel(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let board = board_for(&owner).await?;
+    let member = member_of(&board, Role::Editor).await?;
+    let broadcasts = broadcast::fake();
+    let old_channel = format!("presence-boards.{}.0", board.id);
+
+    let subscribe = |user: &User, channel: &str| {
+        app.post("/broadcasting/auth")
+            .acting_as(user)
+            .form([("socket_id", "1234.5678"), ("channel_name", channel)])
+    };
+
+    subscribe(&member, &old_channel).await.assert_ok();
+
+    app.delete(format!("/boards/{}/members/{}", board.id, member.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    broadcasts.assert_broadcasted_where::<MembershipChanged>(|event| {
+        event.channels == [old_channel.clone()] && event.payload["role"].is_null()
+    });
+
+    let new_channel = format!("presence-boards.{}.1", board.id);
+    subscribe(&member, &new_channel).await.assert_forbidden();
+    subscribe(&owner, &new_channel).await.assert_ok();
+    subscribe(&owner, &old_channel).await.assert_forbidden();
+
+    app.get(format!("/boards/{}", board.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("channel", format!("boards.{}.1", board.id).as_str());
 
     Ok(())
 }

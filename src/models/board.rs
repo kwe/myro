@@ -35,6 +35,10 @@ pub struct Board {
     pub invite_role: Role,
     #[serde(skip)]
     pub public_token: Option<String>,
+    /// Part of the realtime channel name; bumped on removals so removed members lose their open subscription...
+    #[default]
+    #[serde(skip)]
+    pub channel_epoch: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -74,6 +78,10 @@ impl Board {
 
     pub fn authorize_owner(&self, user: &User) -> laravel::Result<()> {
         laravel::abort_unless(self.is_owned_by(user), 403)
+    }
+
+    pub fn channel(&self) -> String {
+        format!("boards.{}.{}", self.id, self.channel_epoch)
     }
 
     pub fn is_owned_by(&self, user: &User) -> bool {

@@ -18,13 +18,14 @@ interface Props {
     is_owner: boolean;
     members: Member[];
     sharing: Sharing | null;
+    channel: string;
 }
 
-export default function Show({ board, comments, role, is_owner, members, sharing }: Props) {
+export default function Show({ board, comments, role, is_owner, members, sharing, channel }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const me = auth.user as User;
     const canEdit = role === 'editor';
-    const sync = useBoardSync(board.id, me, board.elements ?? {}, { canEdit, members });
+    const sync = useBoardSync(board.id, me, board.elements ?? {}, { canEdit, members, channel });
     const [selection, setSelection] = useState<string[]>([]);
     const [commentsOpen, setCommentsOpen] = useState(comments.length > 0);
     const [name, setName] = useState(board.name);

@@ -61,7 +61,7 @@ export function useBoardSync(
     boardId: number,
     me: User,
     initial: Elements,
-    access: { canEdit: boolean; members: Member[] },
+    access: { canEdit: boolean; members: Member[]; channel: string },
 ) {
     const [elements, setElements] = useState<Elements>(initial);
     const [members, setMembers] = useState<User[]>([]);
@@ -81,6 +81,7 @@ export function useBoardSync(
     const clientId = useRef(newId()).current;
     const canEdit = useRef(access.canEdit);
     const roles = useRef<Record<string, Role>>({});
+    const rolesStale = useRef(false);
 
     canEdit.current = access.canEdit;
 
@@ -277,8 +278,9 @@ export function useBoardSync(
     );
 
     useEffect(() => {
-        const name = `boards.${boardId}`;
+        const name = access.channel;
         const channel = echo().join(name);
+        let subscriptions = 0;
 
         channelRef.current = channel;
 
@@ -290,7 +292,21 @@ export function useBoardSync(
                     }
                 });
                 setMembers(list);
-                void reconcile();
+
+                if (subscriptions++ === 0) {
+                    void reconcile();
+                    return;
+                }
+
+                // Back from a dropped connection: roles may have changed meanwhile, so ignore edits until the server says who may make them...
+                rolesStale.current = true;
+                router.reload({
+                    only: ['members', 'role', 'channel'],
+                    onFinish: () => {
+                        rolesStale.current = false;
+                        void reconcile();
+                    },
+                });
             })
             .joining((member: PresenceMember) => {
                 if (member.role) {
@@ -306,7 +322,11 @@ export function useBoardSync(
             })
             .listenForWhisper('ops', (message: OpsMessage, meta?: WhisperMeta) => {
                 // Reverb stamps each whisper with the sender's signed presence id, so edits from anyone but an editor are dropped...
-                if (message.from !== clientId && roles.current[meta?.user_id ?? ''] === 'editor') {
+                if (
+                    message.from !== clientId &&
+                    !rolesStale.current &&
+                    roles.current[meta?.user_id ?? ''] === 'editor'
+                ) {
                     apply(
                         (message.upserts ?? []).filter(isBoardElement),
                         (message.deletes ?? []).filter((id) => typeof id === 'string'),
@@ -342,7 +362,7 @@ export function useBoardSync(
                 }
 
                 if (event.user_id !== me.id) {
-                    router.reload({ only: ['members'] });
+                    router.reload({ only: ['members', 'channel'] });
                 } else if (event.role) {
                     router.reload();
                 } else {
@@ -360,7 +380,7 @@ export function useBoardSync(
             channelRef.current = null;
             echo().leave(name);
         };
-    }, [boardId, clientId, me.id, apply, reconcile]);
+    }, [access.channel, clientId, me.id, apply, reconcile]);
 
     useEffect(() => {
         disposed.current = false;

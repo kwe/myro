@@ -31,6 +31,7 @@ pub async fn store(
 
     broadcast::event(CommentPosted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment,
     })
     .to_others()
@@ -52,6 +53,7 @@ pub async fn destroy(
 
     broadcast::event(CommentDeleted {
         board_id: board.id,
+        channel_epoch: board.channel_epoch,
         comment_id,
     })
     .to_others()

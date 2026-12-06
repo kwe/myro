@@ -1,17 +1,22 @@
 use laravel::broadcast;
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::events::{CommentDeleted, CommentPosted};
-use crate::models::{Board, Comment, User};
+use crate::models::{Board, Comment, Notification, NotificationKind, User};
 
-#[laravel::input(fills = Comment)]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct NewComment {
     #[validate(max_length(64))]
     pub element_id: Option<String>,
+    pub parent_id: Option<u64>,
     #[validate(required, max_length(5000))]
     pub body: String,
+    #[serde(default)]
+    #[validate(max_items(50))]
+    pub mentions: Vec<u64>,
 }
 
 pub async fn store(
@@ -21,12 +26,40 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     board.authorize_member(&user).await?;
 
+    let parent = match input.parent_id {
+        Some(parent_id) => match board.thread(parent_id).await? {
+            Some(parent) => Some(parent),
+            None => invalid!(parent_id => "That thread no longer exists."),
+        },
+        None => None,
+    };
+
     let comment = create!(Comment {
         board: &board,
         user: &user,
-        ..input
+        parent_id: parent.as_ref().map(|parent| parent.id),
+        element_id: parent
+            .as_ref()
+            .map_or(input.element_id, |parent| parent.element_id.clone()),
+        body: input.body,
     })
     .await?;
+
+    let mentioned = board.member_ids_among(&input.mentions, &user).await?;
+    Notification::deliver(NotificationKind::Mention, &comment, &user, &mentioned).await?;
+
+    if let Some(parent) = &parent {
+        let participants = parent.thread_participant_ids().await?;
+        let participants: Vec<u64> = board
+            .member_ids_among(&participants, &user)
+            .await?
+            .into_iter()
+            .filter(|id| !mentioned.contains(id))
+            .collect();
+
+        Notification::deliver(NotificationKind::Reply, &comment, &user, &participants).await?;
+    }
+
     let comment = Comment::query().with(Comment::user).find_or_fail(comment.id).await?;
 
     broadcast::event(CommentPosted {

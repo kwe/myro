@@ -291,7 +291,8 @@ export function useBoardSync(boardId: number, me: User, initial: Elements) {
                 }));
             })
             .listen('CommentPosted', () => router.reload({ only: ['comments'] }))
-            .listen('CommentDeleted', () => router.reload({ only: ['comments'] }));
+            .listen('CommentDeleted', () => router.reload({ only: ['comments'] }))
+            .listen('CommentUpdated', () => router.reload({ only: ['comments'] }));
 
         // Presence only reports a user leaving once their last tab has gone, so each tab clears its own cursor...
         const clearCursor = () => channel.whisper('cursor-leave', { from: clientId });

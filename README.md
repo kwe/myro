@@ -59,9 +59,9 @@ It is built on [Laravel for Rust](https://github.com/laravel/rust) with an Inert
 
 | Where | What |
 | --- | --- |
-| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment`, `User` |
-| `src/http/handlers/` | `boards`, `board_elements`, `comments`, `board_invites`, `sessions`, `registrations` |
-| `src/events/mod.rs` | Comment broadcast events |
+| `src/models/` | `Board` (with the SQL merge and membership checks), `Comment` (threads and replies), `Notification`, `User` |
+| `src/http/handlers/` | `boards`, `board_elements`, `comments`, `comment_resolutions`, `notifications`, `notification_reads`, `board_invites`, `sessions`, `registrations` |
+| `src/events/mod.rs` | Comment and notification broadcast events |
 | `resources/js/components/board/Editor.tsx` | Canvas, tools, selection, connectors, undo |
 | `resources/js/lib/useBoardSync.ts` | Realtime sync and persistence |
 

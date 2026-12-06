@@ -34,6 +34,26 @@ impl Board {
         laravel::abort_unless(self.has_member(user).await?, 404)
     }
 
+    /// The top-level comment on this board that starts the thread with the given id.
+    pub async fn thread(&self, comment_id: u64) -> laravel::Result<Option<Comment>> {
+        Comment::query()
+            .filter(Comment::id.eq(comment_id) & Comment::board_id.eq(self.id) & Comment::parent_id.is_null())
+            .first()
+            .await
+    }
+
+    /// The ids in `user_ids` that belong to members of this board, leaving out `except`.
+    pub async fn member_ids_among(&self, user_ids: &[u64], except: &User) -> laravel::Result<Vec<u64>> {
+        let members = self
+            .members()
+            .query()
+            .filter(User::id.is_in(user_ids) & User::id.ne(except.id))
+            .get()
+            .await?;
+
+        Ok(members.into_iter().map(|member| member.id).collect())
+    }
+
     pub fn is_owned_by(&self, user: &User) -> bool {
         self.user_id == user.id
     }

@@ -6,6 +6,7 @@ use crate::models::{Board, User};
 
 pub fn routes(channel: &mut Channels) {
     channel.presence("boards.{board}", board);
+    channel.private("users.{user}", user);
 }
 
 async fn board(board: Board, Authenticated(user): Authenticated<User>) -> laravel::Result<Option<Member>> {
@@ -17,4 +18,8 @@ async fn board(board: Board, Authenticated(user): Authenticated<User>) -> larave
         user.id.to_string(),
         json!({ "id": user.id, "name": user.name }),
     )?))
+}
+
+async fn user(user: User, Authenticated(me): Authenticated<User>) -> bool {
+    user.id == me.id
 }

@@ -4,7 +4,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::models::{Board, Comment, User};
 use crate::support::elements;
@@ -67,16 +67,25 @@ pub async fn show(board: Board, Authenticated(user): Authenticated<User>) -> lar
     let comments = board
         .comments()
         .with(Comment::user)
+        .with(Comment::resolved_by)
         .oldest(Comment::created_at)
         .get()
         .await?;
+
+    let members: Vec<Value> = board
+        .members()
+        .get()
+        .await?
+        .into_iter()
+        .map(|member| json!({ "id": member.id, "name": member.name }))
+        .collect();
 
     let share_url = route!(crate::http::handlers::board_invites::show, &board.share_token)?;
     let is_owner = board.is_owned_by(&user);
 
     Ok(inertia::render(
         "Boards/Show",
-        props! { board, comments, share_url, is_owner },
+        props! { board, comments, members, share_url, is_owner },
     ))
 }
 

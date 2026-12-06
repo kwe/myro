@@ -1,7 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{board_elements, board_invites, boards, comments, registrations, sessions, welcome};
+use crate::http::handlers::{
+    board_elements, board_invites, boards, comment_resolutions, comments, notification_reads, notifications,
+    registrations, sessions, welcome,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
@@ -29,6 +32,21 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/boards/{board}/comments/{comment}", comments::destroy)
             .scope_bindings();
+        route
+            .post(
+                "/boards/{board}/comments/{comment}/resolution",
+                comment_resolutions::store,
+            )
+            .scope_bindings();
+        route
+            .delete(
+                "/boards/{board}/comments/{comment}/resolution",
+                comment_resolutions::destroy,
+            )
+            .scope_bindings();
+
+        route.patch("/notifications/{notification}", notifications::update);
+        route.post("/notifications/read", notification_reads::store);
 
         route.get("/invites/{token}", board_invites::show);
     });

@@ -389,7 +389,7 @@ impl Chart {
                 stroke: None,
                 dashed: link.dashed,
                 arrow: link.arrow,
-                elbow: false,
+                straight: false,
             });
         }
 

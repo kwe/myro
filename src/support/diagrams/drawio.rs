@@ -234,7 +234,7 @@ fn build(cells: &[Cell]) -> Diagram {
             stroke: cell.style.get("strokeColor").cloned(),
             dashed: cell.style.get("dashed").is_some_and(|v| v == "1"),
             arrow,
-            elbow: ["orthogonal", "elbow", "entityRelation", "isometric"]
+            straight: !["orthogonal", "elbow", "entityRelation", "isometric"]
                 .iter()
                 .any(|style| edge_style.contains(style)),
         });

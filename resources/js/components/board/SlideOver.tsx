@@ -8,7 +8,7 @@ export function SlideOver({ open, children }: { open: boolean; children: ReactNo
     return (
         <div
             inert={!open}
-            className={`flex shrink-0 justify-end overflow-hidden transition-[width,visibility] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${open ? 'visible w-80' : 'invisible w-0'}`}
+            className={`flex shrink-0 justify-start overflow-hidden transition-[width,visibility] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${open ? 'visible w-80' : 'invisible w-0'}`}
         >
             {children}
         </div>

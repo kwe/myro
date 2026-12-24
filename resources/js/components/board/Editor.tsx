@@ -987,6 +987,13 @@ export function Editor({
         setMenu({ x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
     }
 
+    function onMouseDown(event: React.MouseEvent<SVGSVGElement>) {
+        // Placing a note opens its editor on pointerdown; the mousedown that follows would blur and close it...
+        if (editingId) {
+            event.preventDefault();
+        }
+    }
+
     function onDoubleClick(event: React.MouseEvent<SVGSVGElement>) {
         if (presenting || readOnly) {
             return;
@@ -1112,6 +1119,7 @@ export function Editor({
                 ref={svgRef}
                 className={`h-full w-full touch-none select-none ${cursorClass}`}
                 onPointerDown={onPointerDown}
+                onMouseDown={onMouseDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onDoubleClick={onDoubleClick}

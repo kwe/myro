@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // Before the review fixes, a blank shape text or connector label was stored as null, because the
 // ConvertEmptyStringsToNull middleware ran before the element was saved. Writes store "" now, but
@@ -34,7 +34,7 @@ macro_rules! fill_nulls {
     };
 }
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(fill_nulls!("boards")).statement().await?;
     tx.query(fill_nulls!("snapshots")).statement().await?;
 

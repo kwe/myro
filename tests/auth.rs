@@ -46,6 +46,26 @@ async fn wrong_passwords_are_rejected(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn repeated_wrong_passwords_lock_the_login_for_a_while(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for _ in 0..5 {
+        app.post("/login")
+            .form([("email", user.email.as_str()), ("password", "nope")])
+            .await
+            .assert_invalid(&["email"]);
+    }
+
+    // Even the right password has to wait...
+    app.post("/login")
+        .form([("email", user.email.as_str()), ("password", "password")])
+        .await
+        .assert_invalid(&["email"]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn signing_up_from_an_invite_link_joins_the_board(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let board = create!(Board {
